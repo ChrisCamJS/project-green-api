@@ -3,6 +3,7 @@ namespace App\Controllers;
 
 use App\Database;
 use App\Services\StoryService;
+use App\Services\WebPushService;
 
 class NotificationController {
 
@@ -116,5 +117,102 @@ class NotificationController {
         }
 
         echo json_encode(["success" => true]);
+    }
+
+    public function getPushKey() {
+        $userId = $this->requireAuthUserId();
+        $db = Database::connect();
+        try {
+            $keys = WebPushService::getOrCreateVapidKeys($db);
+            $stmt = $db->prepare("SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?");
+            $stmt->execute([$userId]);
+            $count = (int)$stmt->fetchColumn();
+            echo json_encode([
+                "success" => true,
+                "publicKey" => $keys['publicKey'],
+                "subscriptionCount" => $count,
+            ]);
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(["success" => false, "message" => "Push setup unavailable: " . $e->getMessage()]);
+        }
+    }
+
+    public function subscribePush() {
+        $userId = $this->requireAuthUserId();
+        $data = json_decode(file_get_contents("php://input"), true) ?? [];
+        $endpoint = trim((string)($data['endpoint'] ?? ''));
+        $p256dh = trim((string)($data['keys']['p256dh'] ?? ''));
+        $authSecret = trim((string)($data['keys']['auth'] ?? ''));
+
+        if ($endpoint === '' || !preg_match('#^https://#i', $endpoint) || $p256dh === '' || $authSecret === '') {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Invalid push subscription payload."]);
+            return;
+        }
+
+        $db = Database::connect();
+        WebPushService::ensureSchema($db);
+        $hash = hash('sha256', $endpoint);
+        $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+
+        $stmt = $db->prepare("
+            INSERT INTO push_subscriptions (user_id, endpoint, endpoint_hash, p256dh, auth_secret, user_agent)
+            VALUES (:uid, :ep, :eh, :p256, :auth, :ua)
+            ON DUPLICATE KEY UPDATE
+                user_id = VALUES(user_id),
+                endpoint = VALUES(endpoint),
+                p256dh = VALUES(p256dh),
+                auth_secret = VALUES(auth_secret),
+                user_agent = VALUES(user_agent)
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':ep' => substr($endpoint, 0, 1024),
+            ':eh' => $hash,
+            ':p256' => $p256dh,
+            ':auth' => $authSecret,
+            ':ua' => $ua,
+        ]);
+
+        echo json_encode(["success" => true, "message" => "Push notifications enabled on this device!"]);
+    }
+
+    public function unsubscribePush() {
+        $userId = $this->requireAuthUserId();
+        $data = json_decode(file_get_contents("php://input"), true) ?? [];
+        $endpoint = trim((string)($data['endpoint'] ?? ''));
+
+        $db = Database::connect();
+        WebPushService::ensureSchema($db);
+        if ($endpoint !== '') {
+            $stmt = $db->prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint_hash = ?");
+            $stmt->execute([$userId, hash('sha256', $endpoint)]);
+        } else {
+            $stmt = $db->prepare("DELETE FROM push_subscriptions WHERE user_id = ?");
+            $stmt->execute([$userId]);
+        }
+
+        echo json_encode(["success" => true, "message" => "Push notifications disabled."]);
+    }
+
+    public function sendTestPush() {
+        $userId = $this->requireAuthUserId();
+        $db = Database::connect();
+        $res = WebPushService::sendToUser($db, $userId, [
+            'title' => 'The Veggie Vault 🌱',
+            'body' => 'Push notifications are active on your device!',
+            'url' => '/profile',
+            'icon' => '/pwa-192x192.png',
+            'badge' => '/pwa-192x192.png',
+        ]);
+        echo json_encode([
+            "success" => $res['sent'] > 0,
+            "sent" => $res['sent'],
+            "failed" => $res['failed'],
+            "message" => $res['sent'] > 0
+                ? "Test notification sent!"
+                : "No active push subscription delivered.",
+        ]);
     }
 }

@@ -2367,6 +2367,7 @@ public function getUserFavorites() {
                 ");
 
                 if ($recipeOwnerId > 0 && $recipeOwnerId !== (int)$userId) {
+                    $commentMsg = "{$authorName} commented on \"{$recipeTitle}\": \"{$snippet}\"";
                     $notifStmt->execute([
                         ':uid' => $recipeOwnerId,
                         ':actor_id' => (int)$userId,
@@ -2374,8 +2375,9 @@ public function getUserFavorites() {
                         ':rid' => (int)$recipeId,
                         ':cid' => $newCommentId,
                         ':type' => 'recipe_comment',
-                        ':msg' => "{$authorName} commented on \"{$recipeTitle}\": \"{$snippet}\""
+                        ':msg' => $commentMsg
                     ]);
+                    \App\Services\WebPushService::notifyUserBestEffort($db, $recipeOwnerId, 'New Recipe Comment 💬', $commentMsg, "/recipe/{$recipeId}");
                 }
 
                 if (!empty($parentId)) {
@@ -3332,6 +3334,10 @@ public function getUserFavorites() {
 
             $this->db->commit();
             $_SESSION['generation_tokens'] = $newBalance;
+
+            if ($parentOwnerId > 0 && $parentOwnerId !== $userId && !empty($notifMsg)) {
+                \App\Services\WebPushService::notifyUserBestEffort($this->db, $parentOwnerId, 'New Recipe Variant 🔀', $notifMsg, "/recipe/{$newVariantId}");
+            }
 
             echo json_encode([
                 "success" => true,

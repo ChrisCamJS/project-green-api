@@ -718,6 +718,7 @@ class AdminController {
                 ':aname' => $_SESSION['username'] ?? 'Admin',
                 ':msg' => mb_substr($msg, 0, 250),
             ]);
+            \App\Services\WebPushService::notifyUserBestEffort($db, $uid, 'The Veggie Vault 🪙', $msg, '/profile');
         } catch (\Throwable $ignore) {
             // Non-blocking notification
         }

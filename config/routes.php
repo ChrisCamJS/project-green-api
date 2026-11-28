@@ -107,6 +107,10 @@ $router->add('DELETE', '/chats', 'ChatController', 'deleteChatSession');
 $router->add('GET', '/notifications', 'NotificationController', 'getNotifications');
 $router->add('PUT', '/notifications/read', 'NotificationController', 'markRead');
 $router->add('DELETE', '/notifications', 'NotificationController', 'deleteNotification');
+$router->add('GET', '/notifications/push-key', 'NotificationController', 'getPushKey');
+$router->add('POST', '/notifications/push-subscribe', 'NotificationController', 'subscribePush');
+$router->add('POST', '/notifications/push-unsubscribe', 'NotificationController', 'unsubscribePush');
+$router->add('POST', '/notifications/push-test', 'NotificationController', 'sendTestPush');
 
 // FITNESS ACTIVITIES & ACHIEVEMENTS
 $router->add('GET', '/fitness-activities', 'FitnessController', 'getActivities');

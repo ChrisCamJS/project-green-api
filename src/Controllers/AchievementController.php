@@ -224,6 +224,7 @@ class AchievementController {
                             }
                             try {
                                 $notifIns->execute([$userId, $userId, $notifMsg]);
+                                \App\Services\WebPushService::notifyUserBestEffort($db, $userId, 'Achievement Unlocked! 🏆', $notifMsg, '/profile');
                             } catch (\Throwable $ne) {
                                 // Non-fatal if notifications table isn't available yet
                             }

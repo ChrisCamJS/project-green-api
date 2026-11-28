@@ -267,6 +267,7 @@ class AuthController {
         // Swapping out the username check for email here
         $email = $data['email'] ?? '';
         $password = $data['password'] ?? '';
+        $rememberMe = !empty($data['rememberMe']);
 
         if (empty($email) || empty($password)) {
             http_response_code(400);
@@ -319,6 +320,20 @@ class AuthController {
             $_SESSION['account_tier'] = $user['account_tier'];
             $_SESSION['generation_tokens'] = $user['generation_tokens'];
 
+            // Persist session cookie for 30 days when "Remember me" is checked
+            $cookieParams = session_get_cookie_params();
+            $cookieOptions = [
+                'expires' => $rememberMe ? (time() + (30 * 24 * 60 * 60)) : 0,
+                'path' => $cookieParams['path'] ?: '/',
+                'domain' => $cookieParams['domain'] ?? '',
+                'secure' => (bool)($cookieParams['secure'] ?? false),
+                'httponly' => (bool)($cookieParams['httponly'] ?? true),
+            ];
+            if (!empty($cookieParams['samesite'])) {
+                $cookieOptions['samesite'] = $cookieParams['samesite'];
+            }
+            setcookie(session_name(), session_id(), $cookieOptions);
+
             // We send the whole $user array back
             echo json_encode([
                 "success" => true,
@@ -336,6 +351,18 @@ class AuthController {
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
         }
+        $cookieParams = session_get_cookie_params();
+        $cookieOptions = [
+            'expires' => time() - 3600,
+            'path' => $cookieParams['path'] ?: '/',
+            'domain' => $cookieParams['domain'] ?? '',
+            'secure' => (bool)($cookieParams['secure'] ?? false),
+            'httponly' => (bool)($cookieParams['httponly'] ?? true),
+        ];
+        if (!empty($cookieParams['samesite'])) {
+            $cookieOptions['samesite'] = $cookieParams['samesite'];
+        }
+        setcookie(session_name(), '', $cookieOptions);
         session_destroy();
         echo json_encode(["success" => true, "message" => "Logged out successfully."]);
     }
@@ -632,28 +659,4 @@ class AuthController {
             echo json_encode(["success" => false, "message" => "Failed to deduct token. Lucky you!"]);
         }
     }
-
-    // public function emergencyReset() {
-    //     // Hardcode the target credentials here to keep it strictly locked down
-    //     $target_username = 'sandeejames2005@yahoo.com'; 
-    //     $new_password = 'Vegan@50309';
-
-    //     // Connect to MySQL
-    //     $db = \App\Database::connect();
-
-    //     // Generate the required Bcrypt hash
-    //     $hash = password_hash($new_password, PASSWORD_DEFAULT);
-        
-    //     $sql = "UPDATE users SET password_hash = :hash WHERE username = :username";
-    //     $stmt = $db->prepare($sql);
-    //     $success = $stmt->execute([':hash' => $hash, ':username' => $target_username]);
-
-    //     // Send a proper JSON response back to the browser
-    //     if ($success && $stmt->rowCount() > 0) {
-    //         echo json_encode(["success" => true, "message" => "Sorted! The password for {$target_username} has been securely updated. Now delete this method!"]);
-    //     } else {
-    //         http_response_code(400);
-    //         echo json_encode(["success" => false, "message" => "Bollocks. User not found, or the hash is exactly the same."]);
-    //     }
-    // }
 }

@@ -896,6 +896,7 @@ class StoryController {
                 ':story_slug' => $storySlug,
                 ':message' => $msg,
             ]);
+            \App\Services\WebPushService::notifyUserBestEffort($this->db, $recipeOwnerId, 'New Recipe Story 📖', $msg, "/stories/{$storySlug}");
         } catch (\Throwable $e) {
             error_log('Failed to insert recipe_story notification: ' . $e->getMessage());
         }
