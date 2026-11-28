@@ -769,9 +769,14 @@ public function getAllRecipes() {
             $finalImageUrl = '/images/default-veggie-vault-placeholder.jpg';
         }
 
-        // Compute deterministic USDA FoodData Central macros/micros BEFORE opening SQL transaction
+        $clientMicros = $data['micros'] ?? [];
+        $hasMasterpieceNutrition = (!empty($clientMicros) && is_array($clientMicros))
+            || str_contains($notes, 'Advanced Nutritional Analysis')
+            || $isMasterpieceFlag;
+
+        // Only run deterministic USDA FoodData Central macros/micros when Masterpiece nutrition is included
         $usdaResult = null;
-        if (!empty($ingredients) && is_array($ingredients)) {
+        if ($hasMasterpieceNutrition && !empty($ingredients) && is_array($ingredients)) {
             try {
                 $usdaService = new UsdaNutritionService($db);
                 $usdaCandidate = $usdaService->calculateRecipeNutrition($ingredients, $yields, $title);
@@ -782,12 +787,6 @@ public function getAllRecipes() {
                 error_log('USDA calculation skipped on saveGeneratedRecipe: ' . $e->getMessage());
             }
         }
-
-        $clientMicros = $data['micros'] ?? [];
-        $hasMasterpieceNutrition = (!empty($clientMicros) && is_array($clientMicros))
-            || ($usdaResult && !empty($usdaResult['micros']))
-            || str_contains($notes, 'Advanced Nutritional Analysis')
-            || $isMasterpieceFlag;
 
         $isPublic = ($hasRealImage && $hasMasterpieceNutrition) ? 1 : 0;
         $isMasterpieceCol = ($isPublic || $isMasterpieceFlag) ? 1 : 0;
@@ -869,8 +868,8 @@ public function getAllRecipes() {
                 }
             }
 
-            // STEP D: Insert Macros (prefer deterministic USDA calculation, fallback to parsed estimates)
-            if ($usdaResult && !empty($usdaResult['macros'])) {
+            // STEP D: Insert Macros (use deterministic USDA calculation when Masterpiece nutrition is unlocked; otherwise save basic draft macros)
+            if ($hasMasterpieceNutrition && $usdaResult && !empty($usdaResult['macros'])) {
                 $usdaMacros = $usdaResult['macros'];
                 $calories = (float)$usdaMacros['calories'];
                 $protein_g = (float)$usdaMacros['protein_g'];
@@ -887,7 +886,6 @@ public function getAllRecipes() {
                 $mathCalc = '';
             }
 
-            // Only insert if we actually captured some nutritional data
             if ($calories > 0 || $protein_g > 0 || $fat_g > 0 || $carbs_g > 0) {
                 $sqlMacros = "INSERT INTO macros (recipe_id, calories, protein_g, carbs_g, fat_g, fiber_g, math_calculations)
                         VALUES (:recipe_id, :calories, :protein_g, :carbs_g, :fat_g, :fiber_g, :math_calculations)";
@@ -904,25 +902,27 @@ public function getAllRecipes() {
                 ]);
             }
 
-            // STEP E: Insert Micros (use USDA micros when Masterpiece analysis or micros requested)
-            $micros = ($wantsFullMicros && $usdaResult && !empty($usdaResult['micros']))
-                ? $usdaResult['micros']
-                : $clientMicros;
+            // STEP E: Insert Micros only when Masterpiece nutrition is unlocked (skip for basic free drafts)
+            if ($hasMasterpieceNutrition) {
+                $micros = ($wantsFullMicros && $usdaResult && !empty($usdaResult['micros']))
+                    ? $usdaResult['micros']
+                    : $clientMicros;
 
-            if (!empty($micros) && is_array($micros)) {
-                $sqlMicros = "INSERT INTO micros (recipe_id, nutrient_name, amount, unit, daily_value_percentage, math_calculations)
-                              VALUES (:recipe_id, :nutrient_name, :amount, :unit, :daily_value_percentage, :math_calculations)";
-                $stmtMicros = $db->prepare($sqlMicros);
-                foreach ($micros as $micro) {
-                    $dvVal = min(999.99, max(0.0, (float)($micro['dv'] ?? $micro['daily_value_percentage'] ?? 0)));
-                    $stmtMicros->execute([
-                        ':recipe_id' => $recipeId,
-                        ':nutrient_name' => substr((string)($micro['name'] ?? $micro['nutrient_name'] ?? 'Unknown'), 0, 100),
-                        ':amount' => (float)($micro['amount'] ?? 0),
-                        ':unit' => substr((string)($micro['unit'] ?? 'mg'), 0, 20),
-                        ':daily_value_percentage' => $dvVal,
-                        ':math_calculations' => (string)($micro['math_calculations'] ?? '')
-                    ]);
+                if (!empty($micros) && is_array($micros)) {
+                    $sqlMicros = "INSERT INTO micros (recipe_id, nutrient_name, amount, unit, daily_value_percentage, math_calculations)
+                                  VALUES (:recipe_id, :nutrient_name, :amount, :unit, :daily_value_percentage, :math_calculations)";
+                    $stmtMicros = $db->prepare($sqlMicros);
+                    foreach ($micros as $micro) {
+                        $dvVal = min(999.99, max(0.0, (float)($micro['dv'] ?? $micro['daily_value_percentage'] ?? 0)));
+                        $stmtMicros->execute([
+                            ':recipe_id' => $recipeId,
+                            ':nutrient_name' => substr((string)($micro['name'] ?? $micro['nutrient_name'] ?? 'Unknown'), 0, 100),
+                            ':amount' => (float)($micro['amount'] ?? 0),
+                            ':unit' => substr((string)($micro['unit'] ?? 'mg'), 0, 20),
+                            ':daily_value_percentage' => $dvVal,
+                            ':math_calculations' => (string)($micro['math_calculations'] ?? '')
+                        ]);
+                    }
                 }
             }
 
