@@ -115,7 +115,8 @@ class RecipeVariantService {
         string $changesRequested,
         string $customTitle = '',
         bool $includeMicros = true,
-        string $userAllergies = ''
+        string $userAllergies = '',
+        string $userDietaryPreferences = ''
     ): array {
         if ($this->geminiApiKey === '') {
             return [
@@ -163,6 +164,10 @@ class RecipeVariantService {
             ? "\nCRITICAL ALLERGY RESTRICTION: The user has saved allergies: {$userAllergies}. Strictly exclude these allergens and any derivatives."
             : '';
 
+        $preferenceClause = trim($userDietaryPreferences) !== ''
+            ? "\nPERSONAL DIETARY PREFERENCES: The user has saved dietary preferences (always include/exclude): {$userDietaryPreferences}. Respect these preferences seamlessly unless the user's explicit variant request directly overrides one."
+            : '';
+
         $titleInstruction = trim($customTitle) !== ''
             ? "The user suggested the variant title: \"{$customTitle}\". Use this title (cleaned of any outer brackets) unless it completely misrepresents the dish."
             : "Create an appetizing, descriptive variant title based on \"{$parentTitle}\" that highlights the twist (never wrap in square brackets).";
@@ -192,7 +197,8 @@ class RecipeVariantService {
             . "6. Calculate accurate per-serving `macros` (`calories`, `protein_g`, `carbs_g`, `fat_g`, `fiber_g`).\n"
             . "7. {$microsInstruction}\n"
             . "8. Provide a vivid `image_prompt` describing the finished plated variant dish for food photography. Focus strictly on the food, garnishes, dishware, and tabletop styling. NEVER include people, persons, hands, faces, silhouettes, chefs, grandmas, or human figures in the scene."
-            . $allergyClause;
+            . $allergyClause
+            . $preferenceClause;
 
         $payload = [
             'contents' => [

@@ -276,10 +276,11 @@ class AuthController {
         }
 
         \App\Services\UsageLogService::ensureUserModerationColumns($db);
+        ProfileController::ensureDietaryPreferencesColumn($db);
 
         // Updated query to check against the email column instead of username
         $sql = "SELECT id, username, email, password_hash, is_admin, is_verified, is_suspended, suspended_reason, account_tier, generation_tokens,
-                       display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, website_url, pronouns,
+                       display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, dietary_preferences, website_url, pronouns,
                        height_ft, height_in, weight_lbs, age, gender, activity_level, bmi, bmr, tdee,
                        calorie_target, macro_plan, custom_protein_pct, custom_carbs_pct, custom_fat_pct,
                        protein_target_g, carbs_target_g, fat_target_g
@@ -379,9 +380,10 @@ class AuthController {
         }
 
         $db = \App\Database::connect();
+        ProfileController::ensureDietaryPreferencesColumn($db);
         $stmt = $db->prepare("
             SELECT id, username, email, is_admin, account_tier, generation_tokens,
-                   display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, website_url, pronouns,
+                   display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, dietary_preferences, website_url, pronouns,
                    height_ft, height_in, weight_lbs, age, gender, activity_level, bmi, bmr, tdee,
                    calorie_target, macro_plan, custom_protein_pct, custom_carbs_pct, custom_fat_pct,
                    protein_target_g, carbs_target_g, fat_target_g
@@ -399,7 +401,7 @@ class AuthController {
             if (!empty($_SESSION['user_id'])) {
                 $sessStmt = $db->prepare("
                     SELECT id, username, email, is_admin, is_verified, account_tier, generation_tokens,
-                           display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, website_url, pronouns,
+                           display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, dietary_preferences, website_url, pronouns,
                            height_ft, height_in, weight_lbs, age, gender, activity_level, bmi, bmr, tdee,
                            calorie_target, macro_plan, custom_protein_pct, custom_carbs_pct, custom_fat_pct,
                            protein_target_g, carbs_target_g, fat_target_g
@@ -457,6 +459,7 @@ class AuthController {
         }
 
         $db = \App\Database::connect();
+        ProfileController::ensureDietaryPreferencesColumn($db);
         $stmt = $db->prepare("SELECT id, username, email, is_verified, verification_token FROM users WHERE email = :email LIMIT 1");
         $stmt->execute([':email' => $email]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -497,6 +500,7 @@ class AuthController {
         }
 
         $db = \App\Database::connect();
+        ProfileController::ensureDietaryPreferencesColumn($db);
         $stmt = $db->prepare("SELECT id, username FROM users WHERE email = :email LIMIT 1");
         $stmt->execute([':email' => $email]);
         $user = $stmt->fetch();

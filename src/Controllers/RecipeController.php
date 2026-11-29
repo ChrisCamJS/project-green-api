@@ -3021,11 +3021,13 @@ public function getUserFavorites() {
         }
 
         // Verify user token balance before running external AI calls
-        $userStmt = $this->db->prepare("SELECT generation_tokens, allergies FROM users WHERE id = ? LIMIT 1");
+        ProfileController::ensureDietaryPreferencesColumn($this->db);
+        $userStmt = $this->db->prepare("SELECT generation_tokens, allergies, dietary_preferences FROM users WHERE id = ? LIMIT 1");
         $userStmt->execute([$userId]);
         $userRow = $userStmt->fetch(\PDO::FETCH_ASSOC);
         $currentTokens = $userRow ? (float)$userRow['generation_tokens'] : 0.0;
         $userAllergies = (string)($userRow['allergies'] ?? '');
+        $userDietaryPreferences = (string)($userRow['dietary_preferences'] ?? '');
 
         if ($currentTokens < $tokenCost) {
             http_response_code(403);
@@ -3121,7 +3123,8 @@ public function getUserFavorites() {
             $changesRequested,
             $customTitle,
             $includeMicros,
-            $userAllergies
+            $userAllergies,
+            $userDietaryPreferences
         );
 
         if (empty($diffResult['success'])) {

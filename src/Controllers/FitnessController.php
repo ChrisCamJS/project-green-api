@@ -99,7 +99,10 @@ class FitnessController {
         }
 
         $db = Database::connect();
-        $calories = $this->estimateCalories($db, $userId, $activityType, $durationMins);
+        $caloriesOverride = isset($data['calories_burned']) ? (int)$data['calories_burned'] : 0;
+        $calories = ($caloriesOverride > 0 && $caloriesOverride <= 10000)
+            ? $caloriesOverride
+            : $this->estimateCalories($db, $userId, $activityType, $durationMins);
 
         $stmt = $db->prepare("
             INSERT INTO fitness_activities (user_id, activity_date, activity_type, custom_label, duration_mins, calories_burned)
