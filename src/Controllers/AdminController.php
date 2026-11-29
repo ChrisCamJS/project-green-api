@@ -16,7 +16,7 @@ class AdminController {
 
         $db = \App\Database::connect();
         \App\Services\InviteCodeService::ensureSchema($db);
-        $stmt = $db->query("SELECT id, code, is_active, max_uses, uses_count, expires_at, created_at FROM invite_codes ORDER BY created_at DESC");
+        $stmt = $db->query("SELECT id, code, is_active, max_uses, uses_count, expires_at, bonus_tokens, created_at FROM invite_codes ORDER BY created_at DESC");
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $codes = array_map([\App\Services\InviteCodeService::class, 'formatRow'], $rows);
 
@@ -75,15 +75,30 @@ class AdminController {
             $expiresAt = date('Y-m-d H:i:s', $ts);
         }
 
+        $bonusTokens = null;
+        $rawBonusTokens = $data['bonus_tokens'] ?? null;
+        if ($rawBonusTokens !== null && $rawBonusTokens !== '') {
+            if (is_bool($rawBonusTokens) || !is_numeric($rawBonusTokens) || (float)$rawBonusTokens < 0 || (float)$rawBonusTokens > 100000) {
+                http_response_code(400);
+                echo json_encode([
+                    "success" => false,
+                    "message" => "Invite tokens must be between 0 and 100,000 (or leave blank for the default)."
+                ]);
+                return;
+            }
+            $bonusTokens = round((float)$rawBonusTokens, 2);
+        }
+
         $db = \App\Database::connect();
         \App\Services\InviteCodeService::ensureSchema($db);
         $stmt = $db->prepare(
-            "INSERT INTO invite_codes (code, is_active, max_uses, uses_count, expires_at)
-             VALUES (:code, 1, :max_uses, 0, :expires_at)"
+            "INSERT INTO invite_codes (code, is_active, max_uses, uses_count, expires_at, bonus_tokens)
+             VALUES (:code, 1, :max_uses, 0, :expires_at, :bonus_tokens)"
         );
         $stmt->bindValue(':code', $customCode, PDO::PARAM_STR);
         $stmt->bindValue(':max_uses', $maxUses, $maxUses === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
         $stmt->bindValue(':expires_at', $expiresAt, $expiresAt === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+        $stmt->bindValue(':bonus_tokens', $bonusTokens, $bonusTokens === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
 
         try {
             $stmt->execute();
@@ -92,6 +107,7 @@ class AdminController {
                 "code" => $customCode,
                 "max_uses" => $maxUses,
                 "expires_at" => $expiresAt,
+                "bonus_tokens" => $bonusTokens,
                 "message" => "New VIP pass minted!"
             ]);
         } catch (\PDOException $e) {
@@ -121,6 +137,53 @@ class AdminController {
         $stmt->execute([':isActive' => $isActive, ':id' => $codeId]);
 
         echo json_encode(["success" => true, "message" => "Code status updated."]);
+    }
+
+    public function getSignupTokenSetting() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $db = \App\Database::connect();
+        $tokens = \App\Services\InviteCodeService::getDefaultSignupTokens($db);
+        echo json_encode([
+            "success" => true,
+            "default_signup_tokens" => $tokens,
+        ]);
+    }
+
+    public function saveSignupTokenSetting() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $raw_input = file_get_contents("php://input");
+        $data = json_decode($raw_input, true) ?: [];
+        $rawVal = $data['default_signup_tokens'] ?? null;
+        if ($rawVal === null || $rawVal === '' || is_bool($rawVal) || !is_numeric($rawVal) || (float)$rawVal < 0 || (float)$rawVal > 100000) {
+            http_response_code(400);
+            echo json_encode([
+                "success" => false,
+                "message" => "Default signup tokens must be between 0 and 100,000."
+            ]);
+            return;
+        }
+
+        $tokens = round((float)$rawVal, 2);
+        $db = \App\Database::connect();
+        \App\Services\InviteCodeService::setDefaultSignupTokens($db, $tokens);
+
+        echo json_encode([
+            "success" => true,
+            "default_signup_tokens" => $tokens,
+            "message" => "Default signup token grant updated to {$tokens}.",
+        ]);
     }
 
     public function getAdminRecipes() {

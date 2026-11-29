@@ -116,9 +116,11 @@ class AuthController {
         (new ProfanityFilterService())->assertClean($username, 'username');
 
         // 2. The Dynamic Bouncer Check (Database invite_codes table + optional .env fallback)
+        \App\Services\InviteCodeService::ensureSchema($db);
         $matchedInviteId = null;
+        $inviteBonusTokens = null;
         if ($requireInviteCode) {
-            $codeSql = "SELECT id, code, is_active, max_uses, uses_count, expires_at FROM invite_codes WHERE code = :code LIMIT 1";
+            $codeSql = "SELECT id, code, is_active, max_uses, uses_count, expires_at, bonus_tokens FROM invite_codes WHERE code = :code LIMIT 1";
             $codeStmt = $db->prepare($codeSql);
             $codeStmt->execute([':code' => $invite_code]);
             $codeRow = $codeStmt->fetch(\PDO::FETCH_ASSOC);
@@ -140,6 +142,9 @@ class AuthController {
                     return;
                 }
                 $matchedInviteId = (int)$codeRow['id'];
+                if ($codeRow['bonus_tokens'] !== null && $codeRow['bonus_tokens'] !== '') {
+                    $inviteBonusTokens = max(0.0, round((float)$codeRow['bonus_tokens'], 2));
+                }
             } else {
                 $validEnvCode = ($beta_invite_code && hash_equals($beta_invite_code, $invite_code));
                 if (!$validEnvCode) {
@@ -196,15 +201,19 @@ class AuthController {
                 }
             }
 
-            // Setting default tier to 'premium' and tokens to 10 for new testers
+            // Setting default tier to 'premium' and tokens from invite override or global signup setting
+            $initialTokens = $inviteBonusTokens !== null
+                ? $inviteBonusTokens
+                : \App\Services\InviteCodeService::getDefaultSignupTokens($db);
             $insertSql = "INSERT INTO users (username, email, password_hash, account_tier, generation_tokens, is_verified, verification_token)
-                          VALUES (:username, :email, :hash, 'premium', 10, 0, :verification_token)";
+                          VALUES (:username, :email, :hash, 'premium', :tokens, 0, :verification_token)";
             $insertStmt = $db->prepare($insertSql);
 
             $success = $insertStmt->execute([
                 ':username' => $username,
                 ':email' => $email,
                 ':hash' => $password_hash,
+                ':tokens' => $initialTokens,
                 ':verification_token' => $verificationToken
             ]);
 

@@ -28,6 +28,8 @@ $router->add('GET', '/admin/emma-context', 'AdminController', 'getAdminEmmaConte
 $router->add('PUT', '/admin/emma-context', 'AdminController', 'saveAdminEmmaContext');
 $router->add('DELETE', '/admin/emma-context', 'AdminController', 'deleteAdminEmmaContext');
 $router->add('GET', '/admin/usage', 'AdminController', 'getUsageAnalytics');
+$router->add('GET', '/admin/settings/signup-tokens', 'AdminController', 'getSignupTokenSetting');
+$router->add('PUT', '/admin/settings/signup-tokens', 'AdminController', 'saveSignupTokenSetting');
 $router->add('POST', '/admin/users/grant-tokens', 'AdminController', 'grantUserTokens');
 $router->add('PUT', '/admin/users/suspend', 'AdminController', 'toggleUserSuspension');
 $router->add('DELETE', '/admin/users', 'AdminController', 'deleteUserAccount');
