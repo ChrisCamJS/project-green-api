@@ -132,4 +132,12 @@ $router->add('POST', '/stories/like', 'StoryController', 'toggleStoryLike');
 // CONTACT FORM (DIRECT EMAIL, NO DATABASE STORAGE)
 $router->add('POST', '/contact', 'ContactController', 'submit');
 
+// BETA FEEDBACK TRACKER
+$router->add('GET', '/beta-feedback/status', 'BetaFeedbackController', 'getStatus');
+$router->add('POST', '/beta-feedback', 'BetaFeedbackController', 'submit');
+$router->add('GET', '/admin/beta-feedback', 'BetaFeedbackController', 'getAdminList');
+$router->add('POST', '/admin/beta-feedback/toggle', 'BetaFeedbackController', 'toggleVisibility');
+$router->add('PUT', '/admin/beta-feedback', 'BetaFeedbackController', 'updateItem');
+$router->add('DELETE', '/admin/beta-feedback', 'BetaFeedbackController', 'deleteItem');
+
 return $router;
