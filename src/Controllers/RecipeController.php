@@ -1548,7 +1548,7 @@ public function getAllRecipes() {
             return;
         }
 
-        $recipe = $this->requireOwnedRecipe($recipeId, $userId, false);
+        $recipe = $this->requireOwnedRecipe($recipeId, $userId, true);
 
         $base64Body = $rawImage;
         if (strpos($rawImage, 'data:image') === 0) {
@@ -2707,6 +2707,7 @@ public function getUserFavorites() {
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $rawImages = $data['images'] ?? [];
         $setPrimary = !empty($data['set_primary']);
+        $imageSource = ($data['source'] ?? 'user') === 'ai' ? 'ai' : 'user';
 
         if ($recipeId <= 0 || !is_array($rawImages) || empty($rawImages)) {
             http_response_code(400);
@@ -2714,7 +2715,7 @@ public function getUserFavorites() {
             return;
         }
 
-        $recipe = $this->requireOwnedRecipe($recipeId, $userId, false);
+        $recipe = $this->requireOwnedRecipe($recipeId, $userId, true);
         $ownerUserId = (int)($recipe['user_id'] ?? $userId);
         $currentPrimary = (string)($recipe['image_url'] ?? '');
         $currentSource = (string)($recipe['image_source'] ?? 'none');
@@ -2777,12 +2778,13 @@ public function getUserFavorites() {
         }
 
         $savedUrls = [];
+        $filePrefix = $imageSource === 'ai' ? '_ai_recipe_' : '_user_recipe_';
         foreach ($stagedPhotos as $photo) {
-            $filename = time() . '_' . bin2hex(random_bytes(4)) . '_user_recipe_' . $recipeId . '.' . $photo['ext'];
+            $filename = time() . '_' . bin2hex(random_bytes(4)) . $filePrefix . $recipeId . '.' . $photo['ext'];
             if (file_put_contents($uploadDir . $filename, $photo['bytes']) !== false) {
                 $url = '/images/' . $filename;
-                $ins = $this->db->prepare("INSERT INTO recipe_images (recipe_id, user_id, image_url, source) VALUES (?, ?, ?, 'user')");
-                $ins->execute([$recipeId, $userId, $url]);
+                $ins = $this->db->prepare("INSERT INTO recipe_images (recipe_id, user_id, image_url, source) VALUES (?, ?, ?, ?)");
+                $ins->execute([$recipeId, $userId, $url, $imageSource]);
                 $savedUrls[] = $url;
             }
         }
@@ -2794,13 +2796,15 @@ public function getUserFavorites() {
         }
 
         $newPrimary = $currentPrimary;
+        $newSource = $currentSource;
         if ($setPrimary || $currentPrimary === '' || str_contains($currentPrimary, 'default-veggie-vault-placeholder')) {
             $newPrimary = $savedUrls[0];
-            $upd = $this->db->prepare("UPDATE recipes SET image_url = ?, image_source = 'user' WHERE id = ?");
-            $upd->execute([$newPrimary, $recipeId]);
+            $newSource = $imageSource;
+            $upd = $this->db->prepare("UPDATE recipes SET image_url = ?, image_source = ? WHERE id = ?");
+            $upd->execute([$newPrimary, $newSource, $recipeId]);
         }
 
-        $gallery = $this->getRecipeGalleryImages($recipeId, $newPrimary, $currentSource);
+        $gallery = $this->getRecipeGalleryImages($recipeId, $newPrimary, $newSource);
         echo json_encode([
             "success" => true,
             "message" => count($savedUrls) === 1 ? "Photo added to recipe!" : count($savedUrls) . " photos added to recipe!",
@@ -2828,7 +2832,7 @@ public function getUserFavorites() {
             return;
         }
 
-        $recipe = $this->requireOwnedRecipe($recipeId, $userId, false);
+        $recipe = $this->requireOwnedRecipe($recipeId, $userId, true);
         $ownerUserId = (int)($recipe['user_id'] ?? $userId);
         $this->seedOriginalRecipeImageIfNeeded(
             $recipeId,
@@ -2877,7 +2881,7 @@ public function getUserFavorites() {
             return;
         }
 
-        $recipe = $this->requireOwnedRecipe($recipeId, $userId, false);
+        $recipe = $this->requireOwnedRecipe($recipeId, $userId, true);
         $stmt = $this->db->prepare("SELECT id, image_url FROM recipe_images WHERE id = ? AND recipe_id = ? LIMIT 1");
         $stmt->execute([$imageId, $recipeId]);
         $target = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -3337,6 +3341,10 @@ public function getUserFavorites() {
 
             $this->db->commit();
             $_SESSION['generation_tokens'] = $newBalance;
+
+            \App\Services\UsageLogService::logUsage($this->db, $userId, 'recipe_variant', [
+                'vault_tokens_spent' => $tokenCost,
+            ]);
 
             if ($parentOwnerId > 0 && $parentOwnerId !== $userId && !empty($notifMsg)) {
                 \App\Services\WebPushService::notifyUserBestEffort($this->db, $parentOwnerId, 'New Recipe Variant 🔀', $notifMsg, "/recipe/{$newVariantId}");
