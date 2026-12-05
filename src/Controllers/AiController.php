@@ -9,7 +9,9 @@ class AiController {
     private const CHAT_MODEL = 'gemini-3.5-flash-lite';
     private const FREE_CHAT_MODEL = 'gemini-3.5-flash-lite';
     private const FREE_CHAT_MAX_OUTPUT_TOKENS = 1400;
-    private const FREE_CHAT_DAILY_LIMIT = 40;
+    private const FREE_CHAT_DAILY_LIMIT = 20;
+    private const FREE_DRAFT_DAILY_LIMIT = 10;
+    private const OVERAGE_TOKEN_COST = 0.05;
     private const IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
     private const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
@@ -172,6 +174,8 @@ class AiController {
         $systemInstruction = $input['systemInstruction'] ?? null;
         $purpose = trim((string)($input['purpose'] ?? ''));
         $isFreeChat = ($purpose === 'free_chat');
+        $isRecipeDraft = ($purpose === 'recipe_draft');
+        $confirmTokenFallback = !empty($input['confirm_token_fallback']);
 
         if (!is_array($contents) || empty($contents)) {
             http_response_code(400);
@@ -181,29 +185,101 @@ class AiController {
 
         $env = Database::loadEnv();
         $freeChatModel = trim((string)($env['GEMINI_FREE_CHAT_MODEL'] ?? self::FREE_CHAT_MODEL)) ?: self::FREE_CHAT_MODEL;
-        $dailyLimit = max(5, (int)($env['FREE_CHAT_DAILY_LIMIT'] ?? self::FREE_CHAT_DAILY_LIMIT));
 
-        if ($isFreeChat && empty($_SESSION['is_admin'])) {
+        $db = null;
+        $tokensDeducted = 0.0;
+        $updatedTokenBalance = null;
+
+        if (($isFreeChat || $isRecipeDraft) && empty($_SESSION['is_admin'])) {
             try {
                 $db = Database::connect();
                 UsageLogService::ensureSchema($db);
-                $limitStmt = $db->prepare("
-                    SELECT COUNT(*)
-                    FROM api_usage_logs
-                    WHERE user_id = :uid
-                      AND endpoint = 'ai_chat'
-                      AND model = :model
-                      AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)
-                ");
-                $limitStmt->execute([':uid' => $userId, ':model' => $freeChatModel]);
+                $limits = \App\Services\InviteCodeService::getDailyAiLimits($db);
+                $chatLimit = isset($limits['daily_free_chat_limit']) ? (int)$limits['daily_free_chat_limit'] : self::FREE_CHAT_DAILY_LIMIT;
+                $draftLimit = isset($limits['daily_free_draft_limit']) ? (int)$limits['daily_free_draft_limit'] : self::FREE_DRAFT_DAILY_LIMIT;
+                $activeLimit = $isFreeChat ? $chatLimit : $draftLimit;
+
+                if ($isFreeChat) {
+                    $limitStmt = $db->prepare("
+                        SELECT COUNT(*)
+                        FROM api_usage_logs
+                        WHERE user_id = :uid
+                          AND endpoint = 'ai_chat'
+                          AND model = :model
+                          AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)
+                    ");
+                    $limitStmt->execute([':uid' => $userId, ':model' => $freeChatModel]);
+                } else {
+                    $limitStmt = $db->prepare("
+                        SELECT COUNT(*)
+                        FROM api_usage_logs
+                        WHERE user_id = :uid
+                          AND endpoint = 'ai_recipe_draft'
+                          AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)
+                    ");
+                    $limitStmt->execute([':uid' => $userId]);
+                }
+
                 $usedToday = (int)$limitStmt->fetchColumn();
-                if ($usedToday >= $dailyLimit) {
-                    http_response_code(429);
-                    echo json_encode([
-                        'success' => false,
-                        'message' => "You've reached today's free chat limit ({$dailyLimit} messages per 24h). Try again later or use Flavor Forge for recipe creation!",
+                if ($usedToday >= $activeLimit) {
+                    $balStmt = $db->prepare("SELECT generation_tokens FROM users WHERE id = :id LIMIT 1");
+                    $balStmt->execute([':id' => $userId]);
+                    $currentBalance = round((float)$balStmt->fetchColumn(), 2);
+                    $tokenCost = self::OVERAGE_TOKEN_COST;
+
+                    if (!$confirmTokenFallback) {
+                        http_response_code(429);
+                        echo json_encode([
+                            'success' => false,
+                            'code' => 'DAILY_LIMIT_REACHED',
+                            'limit_type' => $isFreeChat ? 'free_chat' : 'recipe_draft',
+                            'daily_limit' => $activeLimit,
+                            'token_cost' => $tokenCost,
+                            'tokens_remaining' => $currentBalance,
+                            'can_continue_with_tokens' => ($currentBalance >= $tokenCost),
+                            'message' => $isFreeChat
+                                ? ($currentBalance >= $tokenCost
+                                    ? "You've reached today's free chat limit ({$activeLimit} messages per 24h). You can continue for {$tokenCost} tokens per message."
+                                    : "You've reached today's free chat limit ({$activeLimit} messages per 24h) and have no tokens remaining. Please refill your tokens to continue chatting!")
+                                : ($currentBalance >= $tokenCost
+                                    ? "You've reached today's free recipe draft limit ({$activeLimit} drafts per 24h). You can continue for {$tokenCost} tokens per prompt."
+                                    : "You've reached today's free recipe draft limit ({$activeLimit} drafts per 24h) and have no tokens remaining. Please refill your tokens or check back tomorrow!"),
+                        ]);
+                        return;
+                    }
+
+                    $deductStmt = $db->prepare("
+                        UPDATE users
+                        SET generation_tokens = generation_tokens - :cost
+                        WHERE id = :id AND generation_tokens >= :min_cost
+                    ");
+                    $deductStmt->execute([
+                        ':cost' => $tokenCost,
+                        ':id' => $userId,
+                        ':min_cost' => $tokenCost,
                     ]);
-                    return;
+                    if ($deductStmt->rowCount() === 0) {
+                        http_response_code(403);
+                        echo json_encode([
+                            'success' => false,
+                            'code' => 'INSUFFICIENT_TOKENS',
+                            'limit_type' => $isFreeChat ? 'free_chat' : 'recipe_draft',
+                            'daily_limit' => $activeLimit,
+                            'token_cost' => $tokenCost,
+                            'tokens_remaining' => $currentBalance,
+                            'can_continue_with_tokens' => false,
+                            'message' => $isFreeChat
+                                ? "You have no tokens remaining to continue past today's {$activeLimit}-message free chat limit. Please refill your tokens!"
+                                : "You have no tokens remaining to continue past today's {$activeLimit}-draft limit. Please refill your tokens or check back tomorrow!",
+                        ]);
+                        return;
+                    }
+
+                    $tokensDeducted = $tokenCost;
+                    $newBalStmt = $db->prepare("SELECT generation_tokens FROM users WHERE id = :id LIMIT 1");
+                    $newBalStmt->execute([':id' => $userId]);
+                    $updatedTokenBalance = round((float)$newBalStmt->fetchColumn(), 2);
+                    $_SESSION['generation_tokens'] = $updatedTokenBalance;
                 }
             } catch (\Throwable $e) {
                 // Non-blocking if usage count query fails
@@ -235,6 +311,17 @@ class AiController {
         $res = $this->postGeminiJson($url, $payload, $apiKey, 60);
 
         if (!$res['ok']) {
+            if ($tokensDeducted > 0 && $db) {
+                try {
+                    $refundStmt = $db->prepare("UPDATE users SET generation_tokens = generation_tokens + :cost WHERE id = :id");
+                    $refundStmt->execute([':cost' => $tokensDeducted, ':id' => $userId]);
+                    $balStmt = $db->prepare("SELECT generation_tokens FROM users WHERE id = :id LIMIT 1");
+                    $balStmt->execute([':id' => $userId]);
+                    $_SESSION['generation_tokens'] = round((float)$balStmt->fetchColumn(), 2);
+                } catch (\Throwable $e) {
+                    // Best-effort refund
+                }
+            }
             http_response_code($res['status']);
             $errMsg = $res['data']['error']['message'] ?? 'AI chat request failed.';
             echo json_encode(['success' => false, 'message' => $errMsg]);
@@ -243,6 +330,17 @@ class AiController {
 
         $text = $res['data']['candidates'][0]['content']['parts'][0]['text'] ?? null;
         if (!is_string($text)) {
+            if ($tokensDeducted > 0 && $db) {
+                try {
+                    $refundStmt = $db->prepare("UPDATE users SET generation_tokens = generation_tokens + :cost WHERE id = :id");
+                    $refundStmt->execute([':cost' => $tokensDeducted, ':id' => $userId]);
+                    $balStmt = $db->prepare("SELECT generation_tokens FROM users WHERE id = :id LIMIT 1");
+                    $balStmt->execute([':id' => $userId]);
+                    $_SESSION['generation_tokens'] = round((float)$balStmt->fetchColumn(), 2);
+                } catch (\Throwable $e) {
+                    // Best-effort refund
+                }
+            }
             http_response_code(502);
             echo json_encode(['success' => false, 'message' => 'Unexpected response format from AI service.']);
             return;
@@ -252,15 +350,20 @@ class AiController {
         $promptTokens = (int)($usage['promptTokenCount'] ?? 0);
         $outputTokens = (int)($usage['candidatesTokenCount'] ?? 0);
         $totalTokens = (int)($usage['totalTokenCount'] ?? ($promptTokens + $outputTokens));
-        UsageLogService::logUsage(Database::connect(), $userId, 'ai_chat', [
+        UsageLogService::logUsage(Database::connect(), $userId, $isRecipeDraft ? 'ai_recipe_draft' : 'ai_chat', [
             'model' => $activeModel,
             'prompt_tokens' => $promptTokens,
             'output_tokens' => $outputTokens,
             'total_tokens' => $totalTokens,
+            'vault_tokens_spent' => $tokensDeducted,
             'estimated_cost_usd' => UsageLogService::estimateGeminiTextCostUsd($promptTokens, $outputTokens, $activeModel),
         ]);
 
-        echo json_encode(['success' => true, 'text' => $text]);
+        $responsePayload = ['success' => true, 'text' => $text];
+        if ($updatedTokenBalance !== null) {
+            $responsePayload['tokensRemaining'] = $updatedTokenBalance;
+        }
+        echo json_encode($responsePayload);
     }
 
     /**

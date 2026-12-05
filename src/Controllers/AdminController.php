@@ -186,6 +186,61 @@ class AdminController {
         ]);
     }
 
+    public function getAiLimitsSetting() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $db = \App\Database::connect();
+        $limits = \App\Services\InviteCodeService::getDailyAiLimits($db);
+        echo json_encode([
+            "success" => true,
+            "daily_free_chat_limit" => $limits['daily_free_chat_limit'],
+            "daily_free_draft_limit" => $limits['daily_free_draft_limit'],
+        ]);
+    }
+
+    public function saveAiLimitsSetting() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $raw_input = file_get_contents("php://input");
+        $data = json_decode($raw_input, true) ?: [];
+        $rawChat = $data['daily_free_chat_limit'] ?? null;
+        $rawDraft = $data['daily_free_draft_limit'] ?? null;
+
+        if (
+            $rawChat === null || $rawChat === '' || is_bool($rawChat) || !is_numeric($rawChat) || (int)$rawChat < 0 || (int)$rawChat > 10000 ||
+            $rawDraft === null || $rawDraft === '' || is_bool($rawDraft) || !is_numeric($rawDraft) || (int)$rawDraft < 0 || (int)$rawDraft > 10000
+        ) {
+            http_response_code(400);
+            echo json_encode([
+                "success" => false,
+                "message" => "Daily free chat and recipe draft limits must be whole numbers between 0 and 10,000."
+            ]);
+            return;
+        }
+
+        $chatLimit = (int)$rawChat;
+        $draftLimit = (int)$rawDraft;
+        $db = \App\Database::connect();
+        \App\Services\InviteCodeService::setDailyAiLimits($db, $chatLimit, $draftLimit);
+
+        echo json_encode([
+            "success" => true,
+            "daily_free_chat_limit" => $chatLimit,
+            "daily_free_draft_limit" => $draftLimit,
+            "message" => "Daily limits updated: {$chatLimit} free chats/day, {$draftLimit} free drafts/day.",
+        ]);
+    }
+
     public function getAdminRecipes() {
         if (session_status() === PHP_SESSION_NONE) session_start();
         if (empty($_SESSION['is_admin'])) {

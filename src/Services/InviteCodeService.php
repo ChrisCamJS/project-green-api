@@ -36,7 +36,9 @@ class InviteCodeService {
             ");
             $db->exec("
                 INSERT IGNORE INTO site_settings (setting_key, setting_value)
-                VALUES ('default_signup_tokens', '10')
+                VALUES ('default_signup_tokens', '10'),
+                       ('daily_free_chat_limit', '20'),
+                       ('daily_free_draft_limit', '10')
             ");
         } catch (\Throwable $e) {
             error_log('InviteCodeService schema check warning: ' . $e->getMessage());
@@ -67,6 +69,41 @@ class InviteCodeService {
             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
         ");
         $stmt->execute([':val' => (string)$normalized]);
+    }
+
+    public static function getDailyAiLimits(PDO $db): array {
+        self::ensureSchema($db);
+        $chatLimit = 20;
+        $draftLimit = 10;
+        try {
+            $stmt = $db->query("SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN ('daily_free_chat_limit', 'daily_free_draft_limit')");
+            $rows = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+            if (isset($rows['daily_free_chat_limit']) && is_numeric($rows['daily_free_chat_limit'])) {
+                $chatLimit = max(0, min(10000, (int)$rows['daily_free_chat_limit']));
+            }
+            if (isset($rows['daily_free_draft_limit']) && is_numeric($rows['daily_free_draft_limit'])) {
+                $draftLimit = max(0, min(10000, (int)$rows['daily_free_draft_limit']));
+            }
+        } catch (\Throwable $e) {
+            error_log('getDailyAiLimits warning: ' . $e->getMessage());
+        }
+        return [
+            'daily_free_chat_limit' => $chatLimit,
+            'daily_free_draft_limit' => $draftLimit,
+        ];
+    }
+
+    public static function setDailyAiLimits(PDO $db, int $chatLimit, int $draftLimit): void {
+        self::ensureSchema($db);
+        $normalizedChat = max(0, min(10000, $chatLimit));
+        $normalizedDraft = max(0, min(10000, $draftLimit));
+        $stmt = $db->prepare("
+            INSERT INTO site_settings (setting_key, setting_value)
+            VALUES (:k, :v)
+            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+        ");
+        $stmt->execute([':k' => 'daily_free_chat_limit', ':v' => (string)$normalizedChat]);
+        $stmt->execute([':k' => 'daily_free_draft_limit', ':v' => (string)$normalizedDraft]);
     }
 
     public static function formatRow(array $row): array {

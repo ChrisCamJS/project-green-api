@@ -30,6 +30,8 @@ $router->add('DELETE', '/admin/emma-context', 'AdminController', 'deleteAdminEmm
 $router->add('GET', '/admin/usage', 'AdminController', 'getUsageAnalytics');
 $router->add('GET', '/admin/settings/signup-tokens', 'AdminController', 'getSignupTokenSetting');
 $router->add('PUT', '/admin/settings/signup-tokens', 'AdminController', 'saveSignupTokenSetting');
+$router->add('GET', '/admin/settings/ai-limits', 'AdminController', 'getAiLimitsSetting');
+$router->add('PUT', '/admin/settings/ai-limits', 'AdminController', 'saveAiLimitsSetting');
 $router->add('POST', '/admin/users/grant-tokens', 'AdminController', 'grantUserTokens');
 $router->add('PUT', '/admin/users/suspend', 'AdminController', 'toggleUserSuspension');
 $router->add('DELETE', '/admin/users', 'AdminController', 'deleteUserAccount');
