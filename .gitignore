@@ -31,3 +31,5 @@ pantry-rebuild-api/
 public/images
 public/uploads
 public/emergency_reset.php
+images-zip/
+images-zip.zip

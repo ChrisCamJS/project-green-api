@@ -98,7 +98,7 @@ foreach ($dbCandidates as $dbFile) {
 // Fallback to public API if direct DB access isn't co-located
 if (!$dbConnected && function_exists('curl_init')) {
     $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $baseUrl . '/pantry-rebuild-api/public/recipes');
+    curl_setopt($ch, CURLOPT_URL, 'https://api.theveggievault.com/public/recipes');
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_TIMEOUT, 5);
