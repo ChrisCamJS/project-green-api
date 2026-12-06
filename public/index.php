@@ -45,6 +45,9 @@ header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 // Restrict allowed headers to only those we explicitly expect
 header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With, Stripe-Signature");
 
+// Cache CORS preflight responses for 24 hours to halve cross-origin request bursts
+header("Access-Control-Max-Age: 86400");
+
 // ==============================================================================
 // 3. EMMA'S EXTRA ARMOUR (SECURITY HEADERS)
 // ==============================================================================

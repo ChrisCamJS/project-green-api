@@ -29,7 +29,7 @@ if ($host === '' || stripos($host, 'localhost') !== false || stripos($host, '127
 }
 
 $canonicalUrl = $siteBaseUrl . '/stories/' . rawurlencode($slug);
-$apiBaseUrl = 'https://api.theveggievault.com/public';
+$apiBaseUrl = 'https://theveggievault.com/pantry-rebuild-api/public';
 
 // 1. Try querying the MySQL database directly when co-located with pantry-rebuild-api
 $story = null;

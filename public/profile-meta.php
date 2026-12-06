@@ -34,7 +34,7 @@ $siteBaseUrl = "{$scheme}://{$host}";
 $isLocalHost = str_contains($host, 'localhost') || str_starts_with($host, '127.0.0.1');
 $apiBaseUrl = $isLocalHost
     ? "{$scheme}://{$host}/pantry-rebuild-api/public"
-    : 'https://api.theveggievault.com/public';
+    : 'https://theveggievault.com/pantry-rebuild-api/public';
 
 /**
  * Queries co-located MySQL database directly when the API .env + Database.php sit alongside the frontend.

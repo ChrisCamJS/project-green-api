@@ -19,7 +19,7 @@ class OgImageService {
      */
     public static function warmAllOgImages(
         PDO $db,
-        string $apiPublicUrl = 'https://api.theveggievault.com/public'
+        string $apiPublicUrl = 'https://theveggievault.com/pantry-rebuild-api/public'
     ): void {
         if (!extension_loaded('gd')) {
             return;
@@ -87,7 +87,7 @@ class OgImageService {
      */
     public static function ensureCachedRecipeOgUrl(
         array $recipe,
-        string $apiPublicUrl = 'https://api.theveggievault.com/public'
+        string $apiPublicUrl = 'https://theveggievault.com/pantry-rebuild-api/public'
     ): ?string {
         if (!extension_loaded('gd')) {
             return null;
@@ -128,7 +128,7 @@ class OgImageService {
      */
     public static function ensureCachedStoryOgUrl(
         array $story,
-        string $apiPublicUrl = 'https://api.theveggievault.com/public'
+        string $apiPublicUrl = 'https://theveggievault.com/pantry-rebuild-api/public'
     ): ?string {
         if (!extension_loaded('gd')) {
             return null;
@@ -172,7 +172,7 @@ class OgImageService {
     public static function ensureCachedProfileOgUrl(
         PDO $db,
         array $user,
-        string $apiPublicUrl = 'https://api.theveggievault.com/public'
+        string $apiPublicUrl = 'https://theveggievault.com/pantry-rebuild-api/public'
     ): ?string {
         if (!extension_loaded('gd')) {
             return null;
