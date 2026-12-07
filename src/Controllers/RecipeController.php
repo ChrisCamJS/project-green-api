@@ -1536,7 +1536,17 @@ public function getAllRecipes() {
         $currentUser = $this->requireAuth();
         $userId = (int)$currentUser['id'];
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $rawImage = $data['image'] ?? '';
         $source = ($data['source'] ?? 'user') === 'ai' ? 'ai' : 'user';
@@ -1689,7 +1699,17 @@ public function getAllRecipes() {
         $currentUser = $this->requireAuth();
         $userId = (int)$currentUser['id'];
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $ingredients = isset($data['ingredients']) && is_array($data['ingredients']) ? $data['ingredients'] : [];
         $yields = trim((string)($data['yields'] ?? ''));
@@ -1798,7 +1818,17 @@ public function getAllRecipes() {
         $currentUser = $this->requireAuth();
         $userId = (int)$currentUser['id'];
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $deepDive = trim($data['deep_dive'] ?? '');
         $micros = $data['micros'] ?? [];
@@ -1915,7 +1945,17 @@ public function getAllRecipes() {
         $currentUser = $this->requireAuth();
         $userId = (int)$currentUser['id'];
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
 
         if ($recipeId <= 0) {
@@ -2703,7 +2743,17 @@ public function getUserFavorites() {
         $userId = (int)$currentUser['id'];
         $this->ensureRecipeImagesTable();
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $rawImages = $data['images'] ?? [];
         $setPrimary = !empty($data['set_primary']);
@@ -2797,18 +2847,27 @@ public function getUserFavorites() {
 
         $newPrimary = $currentPrimary;
         $newSource = $currentSource;
+        $newIsPublic = !empty($recipe['is_public']) ? 1 : 0;
         if ($setPrimary || $currentPrimary === '' || str_contains($currentPrimary, 'default-veggie-vault-placeholder')) {
             $newPrimary = $savedUrls[0];
             $newSource = $imageSource;
-            $upd = $this->db->prepare("UPDATE recipes SET image_url = ?, image_source = ? WHERE id = ?");
-            $upd->execute([$newPrimary, $newSource, $recipeId]);
+            if (!$newIsPublic && $this->hasMasterpieceNutrition($recipeId, $recipe)) {
+                $newIsPublic = 1;
+            }
+            $upd = $this->db->prepare("UPDATE recipes SET image_url = ?, image_source = ?, is_public = ? WHERE id = ?");
+            $upd->execute([$newPrimary, $newSource, $newIsPublic, $recipeId]);
         }
 
         $gallery = $this->getRecipeGalleryImages($recipeId, $newPrimary, $newSource);
+        $msg = $newIsPublic && empty($recipe['is_public'])
+            ? "Photo added and recipe published as a Masterpiece!"
+            : (count($savedUrls) === 1 ? "Photo added to recipe!" : count($savedUrls) . " photos added to recipe!");
         echo json_encode([
             "success" => true,
-            "message" => count($savedUrls) === 1 ? "Photo added to recipe!" : count($savedUrls) . " photos added to recipe!",
+            "message" => $msg,
             "image_url" => $newPrimary,
+            "image_source" => $newSource,
+            "isPublic" => (bool)$newIsPublic,
             "images" => $gallery,
         ]);
     }
@@ -2822,7 +2881,17 @@ public function getUserFavorites() {
         $userId = (int)$currentUser['id'];
         $this->ensureRecipeImagesTable();
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $imageUrl = trim((string)($data['image_url'] ?? ''));
 
@@ -2932,7 +3001,17 @@ public function getUserFavorites() {
         $currentUser = $this->requireAuth();
         $userId = (int)$currentUser['id'];
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? 0);
         $rawTitle = trim((string)($data['title'] ?? ''));
 
@@ -2988,7 +3067,17 @@ public function getUserFavorites() {
         RecipeVariantService::ensureSchema($this->db);
         $this->ensureRecipeImagesTable();
 
-        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $rawInput = file_get_contents("php://input");
+        if (($rawInput === false || $rawInput === '') && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            http_response_code(413);
+            echo json_encode([
+                "success" => false,
+                "message" => "Upload payload exceeded the server limit (" . (ini_get('post_max_size') ?: '8M') . "). Please upload smaller or fewer photos at a time.",
+            ]);
+            return;
+        }
+
+        $data = json_decode((string)$rawInput, true) ?: [];
         $parentRecipeId = (int)($data['parent_recipe_id'] ?? 0);
         $changesRequested = trim((string)($data['changes_requested'] ?? ''));
         $customTitle = trim((string)($data['title'] ?? ''));
