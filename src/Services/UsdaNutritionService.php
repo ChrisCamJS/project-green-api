@@ -828,9 +828,16 @@ class UsdaNutritionService {
             $stmt = $this->db->prepare("SELECT query_key, fdc_id, description, data_type, nutrients_json FROM usda_food_cache WHERE query_key IN ($placeholders)");
             $stmt->execute($keys);
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $qKey = (string)$row['query_key'];
+                $descLower = strtolower((string)$row['description']);
+                $qWantsDryOrRaw = (bool)preg_match('/\b(dry|dried|raw|uncooked)\b/', $qKey)
+                    && !preg_match('/\b(cooked|boiled|steamed|baked|roasted|canned)\b/', $qKey);
+                if ($qWantsDryOrRaw && preg_match('/\b(cooked|boiled|steamed|canned|prepared)\b/', $descLower)) {
+                    continue; // Self-heal stale dry-vs-cooked cache mismatch
+                }
                 $decoded = json_decode((string)$row['nutrients_json'], true);
                 if (is_array($decoded)) {
-                    $results[$row['query_key']] = [
+                    $results[$qKey] = [
                         'fdc_id' => (int)$row['fdc_id'],
                         'description' => $row['description'],
                         'data_type' => $row['data_type'],
@@ -1289,9 +1296,12 @@ class UsdaNutritionService {
             'cracker', 'crackers', 'candy', 'candied', 'cake', 'cookie',
             'pie', 'ice cream', 'yogurt', 'dessert', 'pudding', 'frosting',
             'sweetened', 'syrup', 'pickled', 'oil', 'butter',
+            'babyfood', 'baby food', 'infant', 'toddler',
         ];
 
         $queryWantsFresh = (str_contains($qLower, 'fresh') || str_contains($qLower, 'raw')) && !str_contains($qLower, 'dried');
+        $queryWantsDryOrRaw = (bool)preg_match('/\b(dry|dried|raw|uncooked)\b/', $qLower);
+        $queryWantsCooked = (bool)preg_match('/\b(cooked|boiled|steamed|baked|roasted|canned)\b/', $qLower);
 
         $best = null;
         foreach ($foods as $food) {
@@ -1344,6 +1354,18 @@ class UsdaNutritionService {
             // Avoid matching dried spices for fresh herbs when a fresh match exists
             if ($queryWantsFresh && preg_match('/\bdried\b/', $desc)) {
                 $score -= 18.0;
+            }
+            // Enforce dry/raw vs cooked state alignment (e.g. "rice, brown, dry" must match "raw", not "cooked")
+            if ($queryWantsDryOrRaw && !$queryWantsCooked) {
+                if (preg_match('/\b(cooked|boiled|steamed|canned|prepared)\b/', $desc)) {
+                    $score -= 32.0;
+                } elseif (preg_match('/\b(raw|dry|dried|uncooked)\b/', $desc)) {
+                    $score += 8.0;
+                }
+            } elseif ($queryWantsCooked && !$queryWantsDryOrRaw) {
+                if (preg_match('/\b(raw|dry|dried|uncooked)\b/', $desc)) {
+                    $score -= 28.0;
+                }
             }
             // Avoid matching fresh sweet peppers for dried chili/cayenne spices
             if (str_contains($qLower, 'spice') && preg_match('/\braw\b|\bbell\b/', $desc)) {

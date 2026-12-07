@@ -701,6 +701,8 @@ class AdminController {
 
         $rows = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
+        $storageByUser = $this->computeUserDatabaseStorage($db);
+
         $summary = [
             'total_users' => count($rows),
             'active_api_users' => 0,
@@ -709,15 +711,18 @@ class AdminController {
             'total_ai_tokens' => 0,
             'total_vault_tokens_spent' => 0.0,
             'total_estimated_cost_usd' => 0.0,
+            'total_db_storage_bytes' => 0,
         ];
 
         $formatted = [];
         foreach ($rows as $row) {
+            $uid = (int)$row['id'];
             $reqCount = (int)$row['total_requests'];
             $req24h = (int)$row['requests_24h'];
             $aiTokens = (int)$row['total_ai_tokens'];
             $vaultSpent = round((float)$row['vault_tokens_spent'], 2);
             $estCost = round((float)$row['estimated_cost_usd'], 6);
+            $uStorage = $storageByUser[$uid] ?? ['total' => 0, 'recipes' => 0, 'other' => 0];
 
             if ($reqCount > 0) {
                 $summary['active_api_users']++;
@@ -727,9 +732,10 @@ class AdminController {
             $summary['total_ai_tokens'] += $aiTokens;
             $summary['total_vault_tokens_spent'] += $vaultSpent;
             $summary['total_estimated_cost_usd'] += $estCost;
+            $summary['total_db_storage_bytes'] += $uStorage['total'];
 
             $formatted[] = [
-                'id' => (int)$row['id'],
+                'id' => $uid,
                 'username' => $row['username'],
                 'email' => $row['email'],
                 'account_tier' => $row['account_tier'],
@@ -754,6 +760,9 @@ class AdminController {
                 'last_api_at' => $row['last_api_at'],
                 'recipes_created' => (int)$row['recipes_created'],
                 'comments_count' => (int)$row['comments_count'],
+                'db_storage_bytes' => $uStorage['total'],
+                'db_recipes_bytes' => $uStorage['recipes'],
+                'db_other_bytes' => $uStorage['other'],
             ];
         }
 
@@ -766,6 +775,214 @@ class AdminController {
             'summary' => $summary,
             'users' => $formatted,
         ]);
+    }
+
+    /**
+     * Computes per-user database storage footprint (bytes) across recipes + child tables
+     * and all other user-owned tables (stories, chats, comments, meal plans, logs, profile).
+     */
+    private function computeUserDatabaseStorage(PDO $db): array {
+        $existingTables = array_flip($db->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        $byUser = [];
+
+        $addBytes = static function (int $uid, string $bucket, int $bytes) use (&$byUser): void {
+            if ($uid <= 0 || $bytes <= 0) {
+                return;
+            }
+            if (!isset($byUser[$uid])) {
+                $byUser[$uid] = ['total' => 0, 'recipes' => 0, 'other' => 0];
+            }
+            $byUser[$uid][$bucket] += $bytes;
+            $byUser[$uid]['total'] += $bytes;
+        };
+
+        $runAgg = static function (string $sql, string $bucket) use ($db, $addBytes): void {
+            try {
+                $stmt = $db->query($sql);
+                if (!$stmt) {
+                    return;
+                }
+                while ($r = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                    $addBytes((int)($r['uid'] ?? 0), $bucket, (int)($r['bytes'] ?? 0));
+                }
+            } catch (\Throwable $e) {
+                // Skip optional/missing columns safely
+            }
+        };
+
+        // 1. Recipes & child tables
+        if (isset($existingTables['recipes'])) {
+            $runAgg("
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(title), 0)
+                    + COALESCE(OCTET_LENGTH(description), 0)
+                    + COALESCE(OCTET_LENGTH(variant_summary), 0)
+                    + COALESCE(OCTET_LENGTH(image_url), 0)
+                    + COALESCE(OCTET_LENGTH(yields), 0)
+                    + COALESCE(OCTET_LENGTH(oil_rationale), 0)
+                    + COALESCE(OCTET_LENGTH(notes), 0)
+                    + 128
+                ) AS bytes
+                FROM recipes WHERE user_id IS NOT NULL GROUP BY user_id
+            ", 'recipes');
+
+            if (isset($existingTables['ingredients'])) {
+                $runAgg("
+                    SELECT r.user_id AS uid, SUM(
+                        COALESCE(OCTET_LENGTH(i.quantity), 0)
+                        + COALESCE(OCTET_LENGTH(i.unit), 0)
+                        + COALESCE(OCTET_LENGTH(i.ingredient_name), 0)
+                        + COALESCE(OCTET_LENGTH(i.notes), 0)
+                        + 48
+                    ) AS bytes
+                    FROM ingredients i INNER JOIN recipes r ON r.id = i.recipe_id
+                    WHERE r.user_id IS NOT NULL GROUP BY r.user_id
+                ", 'recipes');
+            }
+            if (isset($existingTables['instructions'])) {
+                $runAgg("
+                    SELECT r.user_id AS uid, SUM(
+                        COALESCE(OCTET_LENGTH(ins.instruction_text), 0) + 32
+                    ) AS bytes
+                    FROM instructions ins INNER JOIN recipes r ON r.id = ins.recipe_id
+                    WHERE r.user_id IS NOT NULL GROUP BY r.user_id
+                ", 'recipes');
+            }
+            if (isset($existingTables['macros'])) {
+                $runAgg("
+                    SELECT r.user_id AS uid, SUM(
+                        COALESCE(OCTET_LENGTH(m.math_calculations), 0) + 48
+                    ) AS bytes
+                    FROM macros m INNER JOIN recipes r ON r.id = m.recipe_id
+                    WHERE r.user_id IS NOT NULL GROUP BY r.user_id
+                ", 'recipes');
+            }
+            if (isset($existingTables['micros'])) {
+                $runAgg("
+                    SELECT r.user_id AS uid, SUM(
+                        COALESCE(OCTET_LENGTH(mc.nutrient_name), 0)
+                        + COALESCE(OCTET_LENGTH(mc.unit), 0)
+                        + COALESCE(OCTET_LENGTH(mc.math_calculations), 0)
+                        + 48
+                    ) AS bytes
+                    FROM micros mc INNER JOIN recipes r ON r.id = mc.recipe_id
+                    WHERE r.user_id IS NOT NULL GROUP BY r.user_id
+                ", 'recipes');
+            }
+            if (isset($existingTables['recipe_images'])) {
+                $runAgg("
+                    SELECT COALESCE(ri.user_id, r.user_id) AS uid, SUM(
+                        COALESCE(OCTET_LENGTH(ri.image_url), 0)
+                        + COALESCE(OCTET_LENGTH(ri.source), 0)
+                        + 48
+                    ) AS bytes
+                    FROM recipe_images ri LEFT JOIN recipes r ON r.id = ri.recipe_id
+                    WHERE COALESCE(ri.user_id, r.user_id) IS NOT NULL
+                    GROUP BY COALESCE(ri.user_id, r.user_id)
+                ", 'recipes');
+            }
+        }
+
+        // 2. Other user-owned data (profile, chats, stories, comments, meal plans, logs)
+        $otherQueries = [
+            'users' => "
+                SELECT id AS uid, (
+                    COALESCE(OCTET_LENGTH(username), 0)
+                    + COALESCE(OCTET_LENGTH(email), 0)
+                    + COALESCE(OCTET_LENGTH(display_name), 0)
+                    + COALESCE(OCTET_LENGTH(bio), 0)
+                    + COALESCE(OCTET_LENGTH(profile_image), 0)
+                    + COALESCE(OCTET_LENGTH(allergies), 0)
+                    + COALESCE(OCTET_LENGTH(dietary_preferences), 0)
+                    + 256
+                ) AS bytes FROM users
+            ",
+            'recent_chats' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(title), 0)
+                    + COALESCE(OCTET_LENGTH(dietary_prefs), 0)
+                    + COALESCE(OCTET_LENGTH(chat_history), 0)
+                    + 64
+                ) AS bytes FROM recent_chats GROUP BY user_id
+            ",
+            'recipe_stories' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(title), 0)
+                    + COALESCE(OCTET_LENGTH(slug), 0)
+                    + COALESCE(OCTET_LENGTH(excerpt), 0)
+                    + COALESCE(OCTET_LENGTH(cover_image), 0)
+                    + COALESCE(OCTET_LENGTH(content_html), 0)
+                    + 96
+                ) AS bytes FROM recipe_stories GROUP BY user_id
+            ",
+            'recipe_comments' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(author_name), 0)
+                    + COALESCE(OCTET_LENGTH(body), 0)
+                    + COALESCE(OCTET_LENGTH(image_url), 0)
+                    + 64
+                ) AS bytes FROM recipe_comments WHERE user_id IS NOT NULL GROUP BY user_id
+            ",
+            'meal_plan_entries' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(custom_item_json), 0)
+                    + COALESCE(OCTET_LENGTH(notes), 0)
+                    + COALESCE(OCTET_LENGTH(addons_json), 0)
+                    + 64
+                ) AS bytes FROM meal_plan_entries GROUP BY user_id
+            ",
+            'meal_plan_shares' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(title), 0)
+                    + COALESCE(OCTET_LENGTH(description), 0)
+                    + COALESCE(OCTET_LENGTH(entries_json), 0)
+                    + 96
+                ) AS bytes FROM meal_plan_shares GROUP BY user_id
+            ",
+            'fitness_activities' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(activity_type), 0)
+                    + COALESCE(OCTET_LENGTH(custom_label), 0)
+                    + 48
+                ) AS bytes FROM fitness_activities GROUP BY user_id
+            ",
+            'notifications' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(actor_username), 0)
+                    + COALESCE(OCTET_LENGTH(story_slug), 0)
+                    + COALESCE(OCTET_LENGTH(message), 0)
+                    + 64
+                ) AS bytes FROM notifications GROUP BY user_id
+            ",
+            'api_usage_logs' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(endpoint), 0)
+                    + COALESCE(OCTET_LENGTH(model), 0)
+                    + 64
+                ) AS bytes FROM api_usage_logs GROUP BY user_id
+            ",
+            'beta_feedback' => "
+                SELECT user_id AS uid, SUM(
+                    COALESCE(OCTET_LENGTH(title), 0)
+                    + COALESCE(OCTET_LENGTH(description), 0)
+                    + COALESCE(OCTET_LENGTH(screenshots_json), 0)
+                    + 96
+                ) AS bytes FROM beta_feedback WHERE user_id IS NOT NULL GROUP BY user_id
+            ",
+            'recipe_favorites' => "SELECT user_id AS uid, COUNT(*) * 32 AS bytes FROM recipe_favorites GROUP BY user_id",
+            'recipe_ratings' => "SELECT user_id AS uid, COUNT(*) * 40 AS bytes FROM recipe_ratings WHERE user_id IS NOT NULL GROUP BY user_id",
+            'user_achievements' => "SELECT user_id AS uid, COUNT(*) * 48 AS bytes FROM user_achievements GROUP BY user_id",
+            'user_follows' => "SELECT follower_id AS uid, COUNT(*) * 32 AS bytes FROM user_follows GROUP BY follower_id",
+            'token_purchases' => "SELECT user_id AS uid, COUNT(*) * 128 AS bytes FROM token_purchases GROUP BY user_id",
+        ];
+
+        foreach ($otherQueries as $table => $query) {
+            if (isset($existingTables[$table])) {
+                $runAgg($query, 'other');
+            }
+        }
+
+        return $byUser;
     }
 
     /**
