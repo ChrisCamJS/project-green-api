@@ -1865,6 +1865,7 @@ class UsdaNutritionService {
             'defaultAmount' => (float)($profile['defaultAmount'] ?? 1.0),
             'servingGrams' => round($grams, 2),
             'servingLabel' => (string)($profile['servingLabel'] ?? '1 tbsp (15g)'),
+            'portions' => is_array($profile['portions'] ?? null) ? $profile['portions'] : [],
             'per100g' => [
                 'calories' => round((float)($per100g['calories'] ?? 0), 2),
                 'protein_g' => round((float)($per100g['protein_g'] ?? 0), 2),
@@ -1972,6 +1973,7 @@ class UsdaNutritionService {
                 $defaultUnit = 'tbsp';
                 $defaultAmount = 1.0;
                 $servingLabel = '1 tbsp (15g)';
+                $portions = $this->extractFoodMeasuresForSearch($food);
                 $household = trim((string)($food['householdServingFullText'] ?? ''));
                 $rawServingSize = (float)($food['servingSize'] ?? 0);
                 $rawServingUnit = strtolower(trim((string)($food['servingSizeUnit'] ?? '')));
@@ -1983,6 +1985,11 @@ class UsdaNutritionService {
                         $servingLabel = '1 serving (' . round($servingGrams) . 'g)';
                     }
                     $defaultUnit = 'serving';
+                } elseif (!empty($portions)) {
+                    $firstPortion = $portions[0];
+                    $servingGrams = (float)$firstPortion['gramsPerUnit'];
+                    $defaultUnit = (string)$firstPortion['id'];
+                    $servingLabel = (string)$firstPortion['label'];
                 }
 
                 $formatted = $this->formatUsdaSearchItem([
@@ -1993,6 +2000,7 @@ class UsdaNutritionService {
                     'defaultAmount' => $defaultAmount,
                     'servingGrams' => $servingGrams,
                     'servingLabel' => $servingLabel,
+                    'portions' => $portions,
                     'per100g' => $per100g,
                 ], 'condiment');
                 $results[] = $formatted;
@@ -2054,5 +2062,48 @@ class UsdaNutritionService {
         }
 
         return array_slice($results, 0, $limit);
+    }
+
+    /**
+     * Extracts clean portion measures (e.g., 1 medium (118g), 1 cup (150g)) from USDA FDC search results.
+     */
+    private function extractFoodMeasuresForSearch(array $food): array {
+        $rawMeasures = $food['foodMeasures'] ?? $food['foodPortions'] ?? [];
+        if (!is_array($rawMeasures) || empty($rawMeasures)) {
+            return [];
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($rawMeasures as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $grams = (float)($m['gramWeight'] ?? 0);
+            if ($grams <= 0) {
+                continue;
+            }
+            $text = trim((string)($m['disseminationText'] ?? $m['portionDescription'] ?? $m['modifier'] ?? ''));
+            if ($text === '' || stripos($text, 'Quantity not specified') !== false) {
+                continue;
+            }
+            // Strip leading "1 " if present for cleaner unit IDs while keeping readable label
+            $unitText = preg_replace('/^1(?:\.0+)?\s+/', '', $text);
+            $unitId = mb_substr(trim($unitText), 0, 40);
+            $key = mb_strtolower($unitId);
+            if ($unitId === '' || isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = [
+                'id' => $unitId,
+                'label' => $unitId . ' (' . round($grams, 1) . 'g)',
+                'gramsPerUnit' => round($grams, 2),
+            ];
+            if (count($out) >= 6) {
+                break;
+            }
+        }
+        return $out;
     }
 }
