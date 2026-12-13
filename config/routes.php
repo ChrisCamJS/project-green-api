@@ -32,6 +32,11 @@ $router->add('GET', '/admin/settings/signup-tokens', 'AdminController', 'getSign
 $router->add('PUT', '/admin/settings/signup-tokens', 'AdminController', 'saveSignupTokenSetting');
 $router->add('GET', '/admin/settings/ai-limits', 'AdminController', 'getAiLimitsSetting');
 $router->add('PUT', '/admin/settings/ai-limits', 'AdminController', 'saveAiLimitsSetting');
+$router->add('POST', '/admin/users/gift-premium', 'AdminController', 'giftUserPremium');
+$router->add('GET', '/admin/security-alerts', 'AdminController', 'getSecurityAlerts');
+$router->add('POST', '/admin/security-alerts/action', 'AdminController', 'handleSecurityAlertAction');
+$router->add('GET', '/admin/settings/tier-privileges', 'AdminController', 'getTierPrivilegesSetting');
+$router->add('PUT', '/admin/settings/tier-privileges', 'AdminController', 'saveTierPrivilegesSetting');
 $router->add('POST', '/admin/users/grant-tokens', 'AdminController', 'grantUserTokens');
 $router->add('PUT', '/admin/users/suspend', 'AdminController', 'toggleUserSuspension');
 $router->add('DELETE', '/admin/users', 'AdminController', 'deleteUserAccount');
@@ -83,10 +88,14 @@ $router->add('POST', '/ai/chat', 'AiController', 'chat');
 $router->add('POST', '/ai/image', 'AiController', 'generateImage');
 $router->add('POST', '/ai/live-token', 'AiController', 'createLiveToken');
 $router->add('POST', '/ai/google-drive-fetch', 'AiController', 'fetchGoogleDriveFile');
+$router->add('POST', '/ai/recipe-tts', 'AiController', 'getOrGenerateRecipeTts');
+$router->add('POST', '/ai/tts', 'AiController', 'generateTts');
 
 // PAYMENTS & TOKEN PURCHASES
 $router->add('GET', '/payments/config', 'PaymentController', 'getPaymentConfig');
 $router->add('POST', '/payments/create-checkout-session', 'PaymentController', 'createCheckoutSession');
+$router->add('POST', '/payments/create-membership-checkout', 'PaymentController', 'createMembershipCheckoutSession');
+$router->add('POST', '/payments/create-portal-session', 'PaymentController', 'createPortalSession');
 $router->add('POST', '/payments/verify-session', 'PaymentController', 'verifyCheckoutSession');
 $router->add('POST', '/payments/webhook', 'PaymentController', 'handleWebhook');
 

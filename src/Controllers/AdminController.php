@@ -16,7 +16,7 @@ class AdminController {
 
         $db = \App\Database::connect();
         \App\Services\InviteCodeService::ensureSchema($db);
-        $stmt = $db->query("SELECT id, code, is_active, max_uses, uses_count, expires_at, bonus_tokens, created_at FROM invite_codes ORDER BY created_at DESC");
+        $stmt = $db->query("SELECT id, code, is_active, max_uses, uses_count, expires_at, bonus_tokens, gift_premium_months, created_at FROM invite_codes ORDER BY created_at DESC");
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $codes = array_map([\App\Services\InviteCodeService::class, 'formatRow'], $rows);
 
@@ -89,16 +89,24 @@ class AdminController {
             $bonusTokens = round((float)$rawBonusTokens, 2);
         }
 
+        $giftPremiumMonths = 0;
+        if (isset($data['gift_premium_months']) && $data['gift_premium_months'] !== '' && !is_bool($data['gift_premium_months'])) {
+            $giftPremiumMonths = max(0, min(12, (int)$data['gift_premium_months']));
+        } elseif (!empty($data['gift_free_premium_month'])) {
+            $giftPremiumMonths = 1;
+        }
+
         $db = \App\Database::connect();
         \App\Services\InviteCodeService::ensureSchema($db);
         $stmt = $db->prepare(
-            "INSERT INTO invite_codes (code, is_active, max_uses, uses_count, expires_at, bonus_tokens)
-             VALUES (:code, 1, :max_uses, 0, :expires_at, :bonus_tokens)"
+            "INSERT INTO invite_codes (code, is_active, max_uses, uses_count, expires_at, bonus_tokens, gift_premium_months)
+             VALUES (:code, 1, :max_uses, 0, :expires_at, :bonus_tokens, :gift_premium_months)"
         );
         $stmt->bindValue(':code', $customCode, PDO::PARAM_STR);
         $stmt->bindValue(':max_uses', $maxUses, $maxUses === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
         $stmt->bindValue(':expires_at', $expiresAt, $expiresAt === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
         $stmt->bindValue(':bonus_tokens', $bonusTokens, $bonusTokens === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+        $stmt->bindValue(':gift_premium_months', $giftPremiumMonths, PDO::PARAM_INT);
 
         try {
             $stmt->execute();
@@ -108,6 +116,7 @@ class AdminController {
                 "max_uses" => $maxUses,
                 "expires_at" => $expiresAt,
                 "bonus_tokens" => $bonusTokens,
+                "gift_premium_months" => $giftPremiumMonths,
                 "message" => "New VIP pass minted!"
             ]);
         } catch (\PDOException $e) {
@@ -239,6 +248,250 @@ class AdminController {
             "daily_free_draft_limit" => $draftLimit,
             "message" => "Daily limits updated: {$chatLimit} free chats/day, {$draftLimit} free drafts/day.",
         ]);
+    }
+
+    public function getTierPrivilegesSetting() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $db = \App\Database::connect();
+        $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+        echo json_encode([
+            "success" => true,
+            "privileges" => $privileges,
+        ]);
+    }
+
+    public function saveTierPrivilegesSetting() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $data = json_decode((string)file_get_contents("php://input"), true) ?: [];
+        $db = \App\Database::connect();
+        $updated = \App\Services\TierPrivilegesService::savePrivileges($db, $data);
+
+        echo json_encode([
+            "success" => true,
+            "privileges" => $updated,
+            "message" => "Membership tier privileges updated!",
+        ]);
+    }
+
+    public function giftUserPremium() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $data = json_decode((string)file_get_contents("php://input"), true) ?: [];
+        $identifier = trim((string)($data['identifier'] ?? ''));
+        $months = isset($data['months']) ? max(1, min(12, (int)$data['months'])) : 1;
+        $includeTokens = !array_key_exists('include_tokens', $data) || !empty($data['include_tokens']);
+
+        if ($identifier === '') {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Please enter a username or email address."]);
+            return;
+        }
+
+        $db = \App\Database::connect();
+        \App\Services\TierPrivilegesService::ensureUserSubscriptionColumns($db);
+
+        $stmt = $db->prepare("
+            SELECT id, username, email, account_tier, subscription_status, subscription_current_period_end, generation_tokens
+            FROM users
+            WHERE username = :ident OR email = :ident
+            LIMIT 1
+        ");
+        $stmt->execute([':ident' => $identifier]);
+        $target = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$target) {
+            http_response_code(404);
+            echo json_encode(["success" => false, "message" => "No user found matching '{$identifier}'."]);
+            return;
+        }
+
+        $targetId = (int)$target['id'];
+        $baseTs = time();
+        if (!empty($target['subscription_current_period_end'])) {
+            $existingEnd = strtotime((string)$target['subscription_current_period_end']);
+            if ($existingEnd !== false && $existingEnd > $baseTs) {
+                $baseTs = $existingEnd;
+            }
+        }
+        $nextEnd = date('Y-m-d H:i:s', strtotime("+{$months} months", $baseTs));
+
+        $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+        $monthlyTokens = (float)($privileges['premium_monthly_tokens'] ?? 20);
+        $tokensToAdd = $includeTokens ? ($monthlyTokens * $months) : 0.0;
+
+        $upd = $db->prepare("
+            UPDATE users
+            SET account_tier = 'premium',
+                subscription_status = 'gifted',
+                subscription_current_period_end = :period_end,
+                generation_tokens = generation_tokens + :tokens
+            WHERE id = :uid
+        ");
+        $upd->execute([
+            ':period_end' => $nextEnd,
+            ':tokens' => $tokensToAdd,
+            ':uid' => $targetId,
+        ]);
+
+        try {
+            AchievementController::syncAndFetch($db, $targetId);
+            $monthLabel = $months === 1 ? '1 month' : "{$months} months";
+            $tokenNote = $tokensToAdd > 0 ? " + {$tokensToAdd} tokens" : '';
+            $notifMsg = "🎁 You've been gifted {$monthLabel} of Veggie Vault Premium Membership{$tokenNote}!";
+            $notifStmt = $db->prepare("
+                INSERT INTO notifications (user_id, actor_user_id, actor_username, recipe_id, comment_id, type, message)
+                VALUES (?, ?, 'The Veggie Vault', 0, NULL, 'system', ?)
+            ");
+            $notifStmt->execute([$targetId, (int)($_SESSION['user_id'] ?? $targetId), $notifMsg]);
+            \App\Services\WebPushService::notifyUserBestEffort($db, $targetId, 'Premium Membership Gifted! 🎁', $notifMsg, '/buy-tokens');
+        } catch (\Throwable $ne) {
+            error_log('Gift premium notification warning: ' . $ne->getMessage());
+        }
+
+        $newBalStmt = $db->prepare("SELECT generation_tokens FROM users WHERE id = :uid LIMIT 1");
+        $newBalStmt->execute([':uid' => $targetId]);
+        $newBalance = (float)$newBalStmt->fetchColumn();
+
+        echo json_encode([
+            "success" => true,
+            "user_id" => $targetId,
+            "username" => $target['username'],
+            "account_tier" => "premium",
+            "subscription_current_period_end" => $nextEnd,
+            "tokens_added" => $tokensToAdd,
+            "tokens_remaining" => $newBalance,
+            "message" => "Gifted {$months} month(s) of Premium" . ($tokensToAdd > 0 ? " + {$tokensToAdd} tokens" : "") . " to @{$target['username']} (expires " . date('M j, Y', strtotime($nextEnd)) . ").",
+        ]);
+    }
+
+    public function getSecurityAlerts() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $db = \App\Database::connect();
+        \App\Services\SecurityGuardService::ensureSchema($db);
+        \App\Services\UsageLogService::ensureUserModerationColumns($db);
+
+        $stmt = $db->query("
+            SELECT
+                sa.id,
+                sa.user_id,
+                COALESCE(u.username, sa.username) AS username,
+                u.email AS user_email,
+                COALESCE(u.is_suspended, 0) AS is_suspended,
+                sa.ip_address,
+                sa.method,
+                sa.endpoint,
+                sa.matched_rule,
+                sa.severity,
+                sa.payload_snippet,
+                sa.auto_held,
+                sa.status,
+                sa.created_at
+            FROM security_alerts sa
+            LEFT JOIN users u ON sa.user_id = u.id
+            ORDER BY FIELD(sa.status, 'open', 'reviewed', 'dismissed'), sa.created_at DESC, sa.id DESC
+            LIMIT 100
+        ");
+        $alerts = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $openCount = 0;
+        foreach ($alerts as $a) {
+            if (($a['status'] ?? '') === 'open') {
+                $openCount++;
+            }
+        }
+
+        echo json_encode([
+            "success" => true,
+            "openCount" => $openCount,
+            "alerts" => $alerts,
+        ]);
+    }
+
+    public function handleSecurityAlertAction() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (empty($_SESSION['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin access required."]);
+            return;
+        }
+
+        $data = json_decode((string)file_get_contents("php://input"), true) ?: [];
+        $alertId = (int)($data['alert_id'] ?? 0);
+        $action = strtolower(trim((string)($data['action'] ?? '')));
+
+        if ($alertId <= 0 || !in_array($action, ['hold', 'reactivate', 'dismiss'], true)) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Valid alert_id and action (hold, reactivate, dismiss) are required."]);
+            return;
+        }
+
+        $db = \App\Database::connect();
+        \App\Services\SecurityGuardService::ensureSchema($db);
+        \App\Services\UsageLogService::ensureUserModerationColumns($db);
+
+        $stmt = $db->prepare("SELECT id, user_id, username FROM security_alerts WHERE id = :id LIMIT 1");
+        $stmt->execute([':id' => $alertId]);
+        $alert = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$alert) {
+            http_response_code(404);
+            echo json_encode(["success" => false, "message" => "Security alert not found."]);
+            return;
+        }
+
+        $targetUserId = !empty($alert['user_id']) ? (int)$alert['user_id'] : 0;
+
+        if ($action === 'dismiss') {
+            $db->prepare("UPDATE security_alerts SET status = 'dismissed' WHERE id = :id")
+                ->execute([':id' => $alertId]);
+            echo json_encode(["success" => true, "message" => "Security alert dismissed."]);
+            return;
+        }
+
+        if ($targetUserId <= 0) {
+            $db->prepare("UPDATE security_alerts SET status = 'reviewed' WHERE id = :id")
+                ->execute([':id' => $alertId]);
+            echo json_encode(["success" => true, "message" => "Anonymous alert marked reviewed."]);
+            return;
+        }
+
+        if ($action === 'hold') {
+            $db->prepare("UPDATE users SET is_suspended = 1, suspended_reason = 'Account placed on security hold pending admin review.' WHERE id = :uid AND is_admin = 0")
+                ->execute([':uid' => $targetUserId]);
+            $db->prepare("UPDATE security_alerts SET status = 'reviewed', auto_held = 1 WHERE id = :id")
+                ->execute([':id' => $alertId]);
+            echo json_encode(["success" => true, "message" => "Account placed on security hold."]);
+            return;
+        }
+
+        // reactivate
+        $db->prepare("UPDATE users SET is_suspended = 0, suspended_reason = NULL WHERE id = :uid")
+            ->execute([':uid' => $targetUserId]);
+        $db->prepare("UPDATE security_alerts SET status = 'reviewed' WHERE user_id = :uid AND status = 'open'")
+            ->execute([':uid' => $targetUserId]);
+        echo json_encode(["success" => true, "message" => "Account reactivated and open alerts marked reviewed."]);
     }
 
     public function getAdminRecipes() {

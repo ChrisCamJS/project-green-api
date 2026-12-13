@@ -405,6 +405,18 @@ class StoryController {
         $userId = (int)$currentUser['id'];
         $authorUsername = (string)$currentUser['username'];
 
+        $privileges = \App\Services\TierPrivilegesService::getPrivileges($this->db);
+        $isAdmin = !empty($_SESSION['is_admin']);
+        if (!$isAdmin && \App\Services\TierPrivilegesService::getUserTier($this->db, $userId) !== 'premium' && empty($privileges['basic_can_create_stories'])) {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'code' => 'PREMIUM_REQUIRED',
+                'message' => 'Writing cooking stories is a Premium Membership feature. Upgrade to Premium to share your stories!',
+            ]);
+            return;
+        }
+
         $data = json_decode(file_get_contents('php://input'), true) ?: [];
         $recipeId = (int)($data['recipe_id'] ?? $data['recipeId'] ?? 0);
         $title = trim((string)preg_replace('/\s+/u', ' ', (string)($data['title'] ?? '')));

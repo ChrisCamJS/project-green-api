@@ -27,6 +27,9 @@ class InviteCodeService {
             if (!in_array('bonus_tokens', $cols, true)) {
                 $db->exec("ALTER TABLE invite_codes ADD COLUMN bonus_tokens DECIMAL(10,2) NULL DEFAULT NULL AFTER expires_at");
             }
+            if (!in_array('gift_premium_months', $cols, true)) {
+                $db->exec("ALTER TABLE invite_codes ADD COLUMN gift_premium_months INT NOT NULL DEFAULT 0 AFTER bonus_tokens");
+            }
             $db->exec("
                 CREATE TABLE IF NOT EXISTS site_settings (
                     setting_key VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -36,7 +39,7 @@ class InviteCodeService {
             ");
             $db->exec("
                 INSERT IGNORE INTO site_settings (setting_key, setting_value)
-                VALUES ('default_signup_tokens', '10'),
+                VALUES ('default_signup_tokens', '3'),
                        ('daily_free_chat_limit', '20'),
                        ('daily_free_draft_limit', '10')
             ");
@@ -57,7 +60,7 @@ class InviteCodeService {
         } catch (\Throwable $e) {
             error_log('getDefaultSignupTokens warning: ' . $e->getMessage());
         }
-        return 10.0;
+        return 3.0;
     }
 
     public static function setDefaultSignupTokens(PDO $db, float $tokens): void {
@@ -140,6 +143,7 @@ class InviteCodeService {
             'uses_count' => $usesCount,
             'expires_at' => $expiresAt,
             'bonus_tokens' => ($row['bonus_tokens'] !== null && $row['bonus_tokens'] !== '') ? (float)$row['bonus_tokens'] : null,
+            'gift_premium_months' => max(0, (int)($row['gift_premium_months'] ?? 0)),
             'created_at' => $createdAt,
             'is_expired' => $isExpired,
             'is_exhausted' => $isExhausted,

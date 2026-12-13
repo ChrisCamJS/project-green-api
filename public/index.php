@@ -116,4 +116,6 @@ if (session_status() === PHP_SESSION_NONE) {
     ]);
 }
 
+\App\Services\SecurityGuardService::inspectIncomingRequest($uri, $_SERVER['REQUEST_METHOD']);
+
 $router->dispatch($uri, $_SERVER['REQUEST_METHOD']);

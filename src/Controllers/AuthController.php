@@ -70,7 +70,7 @@ class AuthController {
     public function register() {
         $env = \App\Database::loadEnv();
         $beta_invite_code = $env['BETA_INVITE_CODE'] ?? null;
-        $requireInviteCode = !isset($env['REQUIRE_INVITE_CODE']) || strtolower((string)$env['REQUIRE_INVITE_CODE']) !== 'false';
+        $requireInviteCode = isset($env['REQUIRE_INVITE_CODE']) && strtolower((string)$env['REQUIRE_INVITE_CODE']) === 'true';
 
         $db = \App\Database::connect();
         \App\Services\InviteCodeService::ensureSchema($db);
@@ -117,10 +117,12 @@ class AuthController {
 
         // 2. The Dynamic Bouncer Check (Database invite_codes table + optional .env fallback)
         \App\Services\InviteCodeService::ensureSchema($db);
+        \App\Services\TierPrivilegesService::ensureUserSubscriptionColumns($db);
         $matchedInviteId = null;
         $inviteBonusTokens = null;
-        if ($requireInviteCode) {
-            $codeSql = "SELECT id, code, is_active, max_uses, uses_count, expires_at, bonus_tokens FROM invite_codes WHERE code = :code LIMIT 1";
+        $inviteGiftPremiumMonths = 0;
+        if ($requireInviteCode || $invite_code !== '') {
+            $codeSql = "SELECT id, code, is_active, max_uses, uses_count, expires_at, bonus_tokens, gift_premium_months FROM invite_codes WHERE code = :code LIMIT 1";
             $codeStmt = $db->prepare($codeSql);
             $codeStmt->execute([':code' => $invite_code]);
             $codeRow = $codeStmt->fetch(\PDO::FETCH_ASSOC);
@@ -144,6 +146,9 @@ class AuthController {
                 $matchedInviteId = (int)$codeRow['id'];
                 if ($codeRow['bonus_tokens'] !== null && $codeRow['bonus_tokens'] !== '') {
                     $inviteBonusTokens = max(0.0, round((float)$codeRow['bonus_tokens'], 2));
+                }
+                if (!empty($codeRow['gift_premium_months'])) {
+                    $inviteGiftPremiumMonths = max(0, min(12, (int)$codeRow['gift_premium_months']));
                 }
             } else {
                 $validEnvCode = ($beta_invite_code && hash_equals($beta_invite_code, $invite_code));
@@ -201,21 +206,32 @@ class AuthController {
                 }
             }
 
-            // Setting default tier to 'premium' and tokens from invite override or global signup setting
+            // Setting default tier to 'basic' (or 'premium' if invite code grants free premium months)
             $initialTokens = $inviteBonusTokens !== null
                 ? $inviteBonusTokens
                 : \App\Services\InviteCodeService::getDefaultSignupTokens($db);
-            $insertSql = "INSERT INTO users (username, email, password_hash, account_tier, generation_tokens, is_verified, verification_token)
-                          VALUES (:username, :email, :hash, 'premium', :tokens, 0, :verification_token)";
+            $initialTier = $inviteGiftPremiumMonths > 0 ? 'premium' : 'basic';
+            $initialSubStatus = $inviteGiftPremiumMonths > 0 ? 'gifted' : null;
+            $initialPeriodEnd = $inviteGiftPremiumMonths > 0
+                ? date('Y-m-d H:i:s', strtotime("+{$inviteGiftPremiumMonths} months"))
+                : null;
+
+            $insertSql = "INSERT INTO users (username, email, password_hash, account_tier, subscription_status, subscription_current_period_end, generation_tokens, is_verified, verification_token)
+                          VALUES (:username, :email, :hash, :tier, :sub_status, :period_end, :tokens, 0, :verification_token)";
             $insertStmt = $db->prepare($insertSql);
 
             $success = $insertStmt->execute([
                 ':username' => $username,
                 ':email' => $email,
                 ':hash' => $password_hash,
+                ':tier' => $initialTier,
+                ':sub_status' => $initialSubStatus,
+                ':period_end' => $initialPeriodEnd,
                 ':tokens' => $initialTokens,
                 ':verification_token' => $verificationToken
             ]);
+
+            $newUserId = (int)$db->lastInsertId();
 
             if (!$success) {
                 $db->rollBack();
@@ -225,6 +241,13 @@ class AuthController {
             }
 
             $db->commit();
+            if ($success && $inviteGiftPremiumMonths > 0 && $newUserId > 0) {
+                try {
+                    AchievementController::syncAndFetch($db, $newUserId);
+                } catch (\Throwable $ae) {
+                    error_log('Invite premium achievement sync warning: ' . $ae->getMessage());
+                }
+            }
         } catch (\Throwable $e) {
             if ($db->inTransaction()) {
                 $db->rollBack();
@@ -322,12 +345,15 @@ class AuthController {
             // strip the hash before sending the data back to the front-end (safety first!)
             unset($user['password_hash']);
 
+            $effectiveTier = \App\Services\TierPrivilegesService::getUserTier($db, (int)$user['id']);
+            $user['account_tier'] = $effectiveTier;
+
             // Save user info in the session (keeping username for your recipe cards!)
             $_SESSION['user_id'] = $user['id'];
             $_SESSION['username'] = $user['username'];
             $_SESSION['email'] = $user['email']; 
             $_SESSION['is_admin'] = $user['is_admin'];
-            $_SESSION['account_tier'] = $user['account_tier'];
+            $_SESSION['account_tier'] = $effectiveTier;
             $_SESSION['generation_tokens'] = $user['generation_tokens'];
 
             // Persist session cookie for 30 days when "Remember me" is checked
@@ -343,6 +369,8 @@ class AuthController {
                 $cookieOptions['samesite'] = $cookieParams['samesite'];
             }
             setcookie(session_name(), session_id(), $cookieOptions);
+
+            $user['tier_privileges'] = \App\Services\TierPrivilegesService::getPrivileges($db);
 
             // We send the whole $user array back
             echo json_encode([
@@ -421,6 +449,7 @@ class AuthController {
                 $sessStmt->execute([':id' => $_SESSION['user_id']]);
                 $verifiedUser = $sessStmt->fetch(PDO::FETCH_ASSOC);
                 if ($verifiedUser) {
+                    $verifiedUser['tier_privileges'] = \App\Services\TierPrivilegesService::getPrivileges($db);
                     echo json_encode([
                         "success" => true,
                         "message" => "Email verified! Welcome to The Veggie Vault.",
@@ -446,8 +475,11 @@ class AuthController {
         $_SESSION['username'] = $user['username'];
         $_SESSION['email'] = $user['email'];
         $_SESSION['is_admin'] = $user['is_admin'];
-        $_SESSION['account_tier'] = $user['account_tier'];
+        $effectiveTier = \App\Services\TierPrivilegesService::getUserTier($db, (int)$user['id']);
+        $user['account_tier'] = $effectiveTier;
+        $_SESSION['account_tier'] = $effectiveTier;
         $_SESSION['generation_tokens'] = $user['generation_tokens'];
+        $user['tier_privileges'] = \App\Services\TierPrivilegesService::getPrivileges($db);
 
         echo json_encode([
             "success" => true,

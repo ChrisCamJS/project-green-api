@@ -13,6 +13,8 @@ class AiController {
     private const FREE_DRAFT_DAILY_LIMIT = 10;
     private const OVERAGE_TOKEN_COST = 0.05;
     private const IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
+    private const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+    private const TTS_VOICE = 'Aoede';
     private const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
     private function requireAuth(): int {
@@ -194,10 +196,18 @@ class AiController {
             try {
                 $db = Database::connect();
                 UsageLogService::ensureSchema($db);
-                $limits = \App\Services\InviteCodeService::getDailyAiLimits($db);
-                $chatLimit = isset($limits['daily_free_chat_limit']) ? (int)$limits['daily_free_chat_limit'] : self::FREE_CHAT_DAILY_LIMIT;
-                $draftLimit = isset($limits['daily_free_draft_limit']) ? (int)$limits['daily_free_draft_limit'] : self::FREE_DRAFT_DAILY_LIMIT;
-                $activeLimit = $isFreeChat ? $chatLimit : $draftLimit;
+                $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+                $userTier = \App\Services\TierPrivilegesService::getUserTier($db, (int)$userId);
+
+                $bypassChatLimit = $isFreeChat && $userTier === 'premium' && !empty($privileges['premium_unlimited_chat']);
+                if (!$bypassChatLimit) {
+                    $chatLimit = $userTier === 'premium'
+                        ? (int)($privileges['premium_daily_chat_limit'] ?? 20)
+                        : (int)($privileges['basic_daily_chat_limit'] ?? self::FREE_CHAT_DAILY_LIMIT);
+                    $draftLimit = $userTier === 'premium'
+                        ? (int)($privileges['premium_daily_draft_limit'] ?? 30)
+                        : (int)($privileges['basic_daily_draft_limit'] ?? self::FREE_DRAFT_DAILY_LIMIT);
+                    $activeLimit = $isFreeChat ? $chatLimit : $draftLimit;
 
                 if ($isFreeChat) {
                     $limitStmt = $db->prepare("
@@ -280,6 +290,7 @@ class AiController {
                     $newBalStmt->execute([':id' => $userId]);
                     $updatedTokenBalance = round((float)$newBalStmt->fetchColumn(), 2);
                     $_SESSION['generation_tokens'] = $updatedTokenBalance;
+                }
                 }
             } catch (\Throwable $e) {
                 // Non-blocking if usage count query fails
@@ -672,5 +683,389 @@ class AiController {
             'size' => $byteLength,
             'base64Data' => base64_encode($fileBytes),
         ]);
+    }
+
+    /**
+     * Wraps raw linear PCM bytes (16-bit signed LE mono) into a standard 44-byte WAV container.
+     */
+    private function wrapPcmAsWav(string $pcmBytes, int $sampleRate = 24000, int $channels = 1, int $bitsPerSample = 16): string {
+        $dataSize = strlen($pcmBytes);
+        $byteRate = $sampleRate * $channels * ($bitsPerSample / 8);
+        $blockAlign = $channels * ($bitsPerSample / 8);
+
+        $header = pack(
+            'A4VA4A4VvvVVvvA4V',
+            'RIFF',
+            36 + $dataSize,
+            'WAVE',
+            'fmt ',
+            16,
+            1, // PCM format
+            $channels,
+            $sampleRate,
+            $byteRate,
+            $blockAlign,
+            $bitsPerSample,
+            'data',
+            $dataSize
+        );
+
+        return $header . $pcmBytes;
+    }
+
+    /**
+     * POST /ai/recipe-tts
+     * Returns a cached WAV audio URL for a recipe section (ingredients, instructions, deep_dive),
+     * generating it once via Gemini TTS and caching on disk so repeat plays are free & instant.
+     */
+    public function getOrGenerateRecipeTts(): void {
+        @set_time_limit(90);
+
+        try {
+            if (session_status() === PHP_SESSION_NONE) {
+                session_start();
+            }
+            $sessionUserId = !empty($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 0;
+            $isAdmin = !empty($_SESSION['is_admin']);
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+
+            $data = json_decode((string)file_get_contents('php://input'), true);
+            if (!is_array($data)) {
+                $data = [];
+            }
+
+            $recipeId = (int)($data['recipe_id'] ?? 0);
+            $section = strtolower(trim((string)($data['section'] ?? '')));
+            $rawText = trim((string)($data['text'] ?? ''));
+
+            if ($recipeId <= 0 || !in_array($section, ['ingredients', 'instructions', 'deep_dive'], true) || $rawText === '') {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Valid recipe_id, section, and text are required.']);
+                return;
+            }
+
+            $db = Database::connect();
+            $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+            $hasUpgradedVoice = $sessionUserId > 0
+                && \App\Services\TierPrivilegesService::isUserPremiumOrAdmin($db, $sessionUserId, $isAdmin)
+                && !empty($privileges['premium_upgraded_audio']);
+            if (!$hasUpgradedVoice) {
+                http_response_code(403);
+                echo json_encode([
+                    'success' => false,
+                    'code' => 'PREMIUM_REQUIRED',
+                    'message' => 'Upgraded Emma audio voice is a Premium Membership feature.',
+                ]);
+                return;
+            }
+
+            $stmt = $db->prepare('SELECT id, user_id, is_draft FROM recipes WHERE id = ? LIMIT 1');
+            $stmt->execute([$recipeId]);
+            $recipe = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if (!$recipe) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Recipe not found.']);
+                return;
+            }
+
+            $isDraft = !empty($recipe['is_draft']);
+            $isOwner = $sessionUserId > 0 && (int)$recipe['user_id'] === $sessionUserId;
+            if ($isDraft && !$isOwner && !$isAdmin) {
+                http_response_code(403);
+                echo json_encode(['success' => false, 'message' => 'Unauthorized for draft recipe audio.']);
+                return;
+            }
+
+            // Normalize text and clamp to a safe TTS length so Gemini responds well within PHP time limits
+            $cleanText = trim((string)preg_replace('/\s+/', ' ', $rawText));
+            $cleanText = function_exists('mb_substr')
+                ? mb_substr($cleanText, 0, 3000)
+                : substr($cleanText, 0, 3000);
+            if ($cleanText === '') {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Text is empty.']);
+                return;
+            }
+
+            $hash = substr(sha1($cleanText . '|' . self::TTS_VOICE), 0, 16);
+            $audioDir = __DIR__ . '/../../public/uploads/recipe-audio';
+            if (!is_dir($audioDir)) {
+                @mkdir($audioDir, 0755, true);
+            }
+
+            $fileName = "recipe_{$recipeId}_{$section}_{$hash}.wav";
+            $fullPath = $audioDir . '/' . $fileName;
+            $publicUrl = '/uploads/recipe-audio/' . $fileName;
+
+            if (is_file($fullPath) && filesize($fullPath) > 44) {
+                echo json_encode([
+                    'success' => true,
+                    'cached' => true,
+                    'audioUrl' => $publicUrl,
+                ]);
+                return;
+            }
+
+            if (!is_dir($audioDir) || !is_writable($audioDir)) {
+                http_response_code(500);
+                echo json_encode(['success' => false, 'message' => 'Recipe audio cache directory is not writable.']);
+                return;
+            }
+
+            $apiKey = $this->getGeminiApiKey();
+            $prompt = "Read the following recipe {$section} aloud in a warm, natural British female voice as Emma from The Veggie Vault. Speak clearly at a comfortable cooking pace:\n\n{$cleanText}";
+
+            $payload = [
+                'contents' => [
+                    [
+                        'parts' => [
+                            ['text' => $prompt],
+                        ],
+                    ],
+                ],
+                'generationConfig' => [
+                    'responseModalities' => ['AUDIO'],
+                    'speechConfig' => [
+                        'voiceConfig' => [
+                            'prebuiltVoiceConfig' => [
+                                'voiceName' => self::TTS_VOICE,
+                            ],
+                        ],
+                    ],
+                ],
+            ];
+
+            $url = self::GEMINI_BASE . '/v1beta/models/' . self::TTS_MODEL . ':generateContent';
+            $res = $this->postGeminiJson($url, $payload, $apiKey, 45);
+
+            if (!$res['ok']) {
+                http_response_code($res['status'] >= 400 ? $res['status'] : 502);
+                $errMsg = $res['data']['error']['message'] ?? ($res['error'] ?? 'Gemini TTS failed to generate audio.');
+                echo json_encode(['success' => false, 'message' => $errMsg]);
+                return;
+            }
+
+            $inlineData = null;
+            $parts = $res['data']['candidates'][0]['content']['parts'] ?? [];
+            foreach ($parts as $part) {
+                if (!empty($part['inlineData']['data'])) {
+                    $inlineData = $part['inlineData'];
+                    break;
+                }
+            }
+
+            if (!$inlineData || empty($inlineData['data'])) {
+                http_response_code(502);
+                echo json_encode(['success' => false, 'message' => 'No audio returned by Gemini TTS.']);
+                return;
+            }
+
+            $rawAudioBytes = base64_decode((string)$inlineData['data'], true);
+            if ($rawAudioBytes === false || strlen($rawAudioBytes) === 0) {
+                http_response_code(502);
+                echo json_encode(['success' => false, 'message' => 'Failed to decode Gemini TTS audio.']);
+                return;
+            }
+
+            $mimeType = strtolower((string)($inlineData['mimeType'] ?? 'audio/l16;codec=pcm;rate=24000'));
+            if (strpos($mimeType, 'wav') !== false || substr($rawAudioBytes, 0, 4) === 'RIFF') {
+                $wavBytes = $rawAudioBytes;
+            } else {
+                $sampleRate = 24000;
+                if (preg_match('/rate=(\d+)/', $mimeType, $rateMatch)) {
+                    $sampleRate = max(8000, min(48000, (int)$rateMatch[1]));
+                }
+                $wavBytes = $this->wrapPcmAsWav($rawAudioBytes, $sampleRate, 1, 16);
+            }
+
+            // Clean up any stale cached files for this recipe + section before writing the fresh one
+            foreach (glob($audioDir . "/recipe_{$recipeId}_{$section}_*.wav") ?: [] as $oldFile) {
+                if ($oldFile !== $fullPath) {
+                    @unlink($oldFile);
+                }
+            }
+
+            if (@file_put_contents($fullPath, $wavBytes) === false) {
+                http_response_code(500);
+                echo json_encode(['success' => false, 'message' => 'Failed to save cached recipe audio file.']);
+                return;
+            }
+
+            $usage = $res['data']['usageMetadata'] ?? [];
+            $promptTokens = (int)($usage['promptTokenCount'] ?? 0);
+            $outputTokens = (int)($usage['candidatesTokenCount'] ?? 0);
+            $totalTokens = (int)($usage['totalTokenCount'] ?? ($promptTokens + $outputTokens));
+            UsageLogService::logUsage($db, $sessionUserId > 0 ? $sessionUserId : (int)$recipe['user_id'], 'ai_recipe_tts', [
+                'model' => self::TTS_MODEL,
+                'prompt_tokens' => $promptTokens,
+                'output_tokens' => $outputTokens,
+                'total_tokens' => $totalTokens,
+                'estimated_cost_usd' => round(($promptTokens * 0.0000005) + ($outputTokens * 0.00001), 6),
+            ]);
+
+            echo json_encode([
+                'success' => true,
+                'cached' => false,
+                'audioUrl' => $publicUrl,
+            ]);
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode([
+                'success' => false,
+                'message' => $e->getMessage() ?: 'Unexpected error generating recipe audio.',
+            ]);
+        }
+    }
+
+    /**
+     * POST /ai/tts
+     * Generates (and caches by text hash) Emma's upgraded Gemini TTS voice for chat/listening (Premium/Admin only).
+     */
+    public function generateTts(): void {
+        @set_time_limit(90);
+
+        try {
+            if (session_status() === PHP_SESSION_NONE) {
+                session_start();
+            }
+            $sessionUserId = !empty($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 0;
+            $isAdmin = !empty($_SESSION['is_admin']);
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+
+            if ($sessionUserId <= 0) {
+                http_response_code(401);
+                echo json_encode(['success' => false, 'message' => 'Authentication required.']);
+                return;
+            }
+
+            $db = Database::connect();
+            $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+            $hasUpgradedVoice = \App\Services\TierPrivilegesService::isUserPremiumOrAdmin($db, $sessionUserId, $isAdmin)
+                && !empty($privileges['premium_upgraded_audio']);
+            if (!$hasUpgradedVoice) {
+                http_response_code(403);
+                echo json_encode([
+                    'success' => false,
+                    'code' => 'PREMIUM_REQUIRED',
+                    'message' => 'Upgraded Emma audio voice is a Premium Membership feature.',
+                ]);
+                return;
+            }
+
+            $data = json_decode((string)file_get_contents('php://input'), true);
+            $rawText = trim((string)(is_array($data) ? ($data['text'] ?? '') : ''));
+            $cleanText = trim((string)preg_replace('/\s+/', ' ', $rawText));
+            $cleanText = function_exists('mb_substr')
+                ? mb_substr($cleanText, 0, 3000)
+                : substr($cleanText, 0, 3000);
+            if ($cleanText === '') {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Text is required.']);
+                return;
+            }
+
+            $hash = substr(sha1($cleanText . '|' . self::TTS_VOICE), 0, 20);
+            $audioDir = __DIR__ . '/../../public/uploads/recipe-audio';
+            if (!is_dir($audioDir)) {
+                @mkdir($audioDir, 0755, true);
+            }
+
+            $fileName = "tts_{$hash}.wav";
+            $fullPath = $audioDir . '/' . $fileName;
+            $publicUrl = '/uploads/recipe-audio/' . $fileName;
+
+            if (is_file($fullPath) && filesize($fullPath) > 44) {
+                echo json_encode(['success' => true, 'cached' => true, 'audioUrl' => $publicUrl]);
+                return;
+            }
+
+            if (!is_dir($audioDir) || !is_writable($audioDir)) {
+                http_response_code(500);
+                echo json_encode(['success' => false, 'message' => 'Audio cache directory is not writable.']);
+                return;
+            }
+
+            $apiKey = $this->getGeminiApiKey();
+            $prompt = "Read the following aloud in a warm, natural British female voice as Emma from The Veggie Vault:\n\n{$cleanText}";
+
+            $payload = [
+                'contents' => [['parts' => [['text' => $prompt]]]],
+                'generationConfig' => [
+                    'responseModalities' => ['AUDIO'],
+                    'speechConfig' => [
+                        'voiceConfig' => [
+                            'prebuiltVoiceConfig' => ['voiceName' => self::TTS_VOICE],
+                        ],
+                    ],
+                ],
+            ];
+
+            $url = self::GEMINI_BASE . '/v1beta/models/' . self::TTS_MODEL . ':generateContent';
+            $res = $this->postGeminiJson($url, $payload, $apiKey, 45);
+            if (!$res['ok']) {
+                http_response_code($res['status'] >= 400 ? $res['status'] : 502);
+                $errMsg = $res['data']['error']['message'] ?? ($res['error'] ?? 'Gemini TTS failed.');
+                echo json_encode(['success' => false, 'message' => $errMsg]);
+                return;
+            }
+
+            $inlineData = null;
+            foreach (($res['data']['candidates'][0]['content']['parts'] ?? []) as $part) {
+                if (!empty($part['inlineData']['data'])) {
+                    $inlineData = $part['inlineData'];
+                    break;
+                }
+            }
+            if (!$inlineData || empty($inlineData['data'])) {
+                http_response_code(502);
+                echo json_encode(['success' => false, 'message' => 'No audio returned by Gemini TTS.']);
+                return;
+            }
+
+            $rawAudioBytes = base64_decode((string)$inlineData['data'], true);
+            if ($rawAudioBytes === false || strlen($rawAudioBytes) === 0) {
+                http_response_code(502);
+                echo json_encode(['success' => false, 'message' => 'Failed to decode Gemini TTS audio.']);
+                return;
+            }
+
+            $mimeType = strtolower((string)($inlineData['mimeType'] ?? 'audio/l16;codec=pcm;rate=24000'));
+            if (strpos($mimeType, 'wav') !== false || substr($rawAudioBytes, 0, 4) === 'RIFF') {
+                $wavBytes = $rawAudioBytes;
+            } else {
+                $sampleRate = 24000;
+                if (preg_match('/rate=(\d+)/', $mimeType, $rateMatch)) {
+                    $sampleRate = max(8000, min(48000, (int)$rateMatch[1]));
+                }
+                $wavBytes = $this->wrapPcmAsWav($rawAudioBytes, $sampleRate, 1, 16);
+            }
+
+            if (@file_put_contents($fullPath, $wavBytes) === false) {
+                http_response_code(500);
+                echo json_encode(['success' => false, 'message' => 'Failed to save TTS audio file.']);
+                return;
+            }
+
+            $usage = $res['data']['usageMetadata'] ?? [];
+            $promptTokens = (int)($usage['promptTokenCount'] ?? 0);
+            $outputTokens = (int)($usage['candidatesTokenCount'] ?? 0);
+            $totalTokens = (int)($usage['totalTokenCount'] ?? ($promptTokens + $outputTokens));
+            UsageLogService::logUsage($db, $sessionUserId, 'ai_tts', [
+                'model' => self::TTS_MODEL,
+                'prompt_tokens' => $promptTokens,
+                'output_tokens' => $outputTokens,
+                'total_tokens' => $totalTokens,
+                'estimated_cost_usd' => round(($promptTokens * 0.0000005) + ($outputTokens * 0.00001), 6),
+            ]);
+
+            echo json_encode(['success' => true, 'cached' => false, 'audioUrl' => $publicUrl]);
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => $e->getMessage() ?: 'Unexpected TTS error.']);
+        }
     }
 }

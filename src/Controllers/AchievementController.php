@@ -118,6 +118,14 @@ class AchievementController {
                     4 => ['name' => 'Standing Ovation', 'target' => 100, 'desc' => 'Receive 100 likes across your stories'],
                 ],
             ],
+            'premium_member' => [
+                'title' => 'Vault VIP',
+                'icon' => '👑',
+                'unit' => 'membership',
+                'levels' => [
+                    1 => ['name' => 'Premium Pioneer', 'target' => 1, 'desc' => 'Join The Veggie Vault Premium Membership'],
+                ],
+            ],
         ];
     }
 
@@ -137,6 +145,7 @@ class AchievementController {
             'variants_inspired' => 0,
             'stories_published' => 0,
             'story_likes_received' => 0,
+            'premium_member' => 0,
         ];
 
         try {
@@ -191,6 +200,17 @@ class AchievementController {
             $counts['story_likes_received'] = (int)$s->fetchColumn();
         } catch (\Throwable $e) {
             // Gracefully handle if story_likes table isn't present yet
+        }
+
+        try {
+            $s = $db->prepare("SELECT account_tier, stripe_subscription_id FROM users WHERE id = ? LIMIT 1");
+            $s->execute([$userId]);
+            $tierRow = $s->fetch(PDO::FETCH_ASSOC);
+            if ($tierRow && (strtolower((string)($tierRow['account_tier'] ?? '')) === 'premium' || !empty($tierRow['stripe_subscription_id']))) {
+                $counts['premium_member'] = 1;
+            }
+        } catch (\Throwable $e) {
+            // Gracefully handle if subscription columns aren't present yet
         }
 
         $catalog = self::getCatalog();
