@@ -368,9 +368,22 @@ class UsdaNutritionService {
 
             $contribs = $microTopContributors[$mName];
             usort($contribs, fn($a, $b) => ($b['amount'] <=> $a['amount']));
-            $topNames = array_map(fn($c) => $c['label'], array_slice($contribs, 0, 2));
-            $microMath = !empty($topNames)
-                ? 'USDA FDC — primary sources: ' . implode(', ', $topNames)
+            $formattedContribs = [];
+            foreach ($contribs as $c) {
+                $cPerServing = ((float)($c['amount'] ?? 0)) / $servings;
+                if ($cPerServing <= 0.0001) {
+                    continue;
+                }
+                $cRounded = $cPerServing >= 100
+                    ? round($cPerServing, 0)
+                    : ($cPerServing >= 10 ? round($cPerServing, 1) : round($cPerServing, 2));
+                if ($cRounded <= 0) {
+                    continue;
+                }
+                $formattedContribs[] = $c['label'] . ' (' . $cRounded . ' ' . $spec['unit'] . ')';
+            }
+            $microMath = !empty($formattedContribs)
+                ? 'USDA FDC — primary sources: ' . implode('; ', $formattedContribs)
                 : 'USDA FDC (0 in matched ingredients)';
 
             $entry = [
