@@ -633,21 +633,29 @@ class PaymentController {
             return;
         }
 
-        $db = Database::connect();
-        $this->ensureTablesExist($db);
+        try {
+            $db = Database::connect();
+            $this->ensureTablesExist($db);
 
-        $isMembership = (($session['mode'] ?? '') === 'subscription') || (($session['metadata']['checkout_type'] ?? '') === 'membership');
-        $result = $isMembership
-            ? $this->fulfillMembershipSession($db, $session)
-            : $this->fulfillPurchaseSession($db, $session);
+            $isMembership = (($session['mode'] ?? '') === 'subscription') || (($session['metadata']['checkout_type'] ?? '') === 'membership');
+            $result = $isMembership
+                ? $this->fulfillMembershipSession($db, $session)
+                : $this->fulfillPurchaseSession($db, $session);
 
-        if (!empty($result['success']) && isset($result['tokensRemaining'])) {
-            $_SESSION['generation_tokens'] = $result['tokensRemaining'];
-        } else {
-            http_response_code(400);
+            if (!empty($result['success']) && isset($result['tokensRemaining'])) {
+                $_SESSION['generation_tokens'] = $result['tokensRemaining'];
+            } else {
+                http_response_code(400);
+            }
+
+            echo json_encode($result);
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode([
+                'success' => false,
+                'message' => $e->getMessage() ?: 'Server error verifying checkout session.',
+            ]);
         }
-
-        echo json_encode($result);
     }
 
     /**
@@ -840,18 +848,29 @@ class PaymentController {
         }
 
         try {
-            $checkStmt = $db->prepare("
-                SELECT id, tokens_granted
-                FROM subscription_grants
-                WHERE stripe_session_id = :sid
-                   OR (:iid IS NOT NULL AND stripe_invoice_id = :iid)
-                LIMIT 1
-                FOR UPDATE
-            ");
-            $checkStmt->execute([
-                ':sid' => $sessionId,
-                ':iid' => $invoiceId ?: null,
-            ]);
+            if ($invoiceId) {
+                $checkStmt = $db->prepare("
+                    SELECT id, tokens_granted
+                    FROM subscription_grants
+                    WHERE stripe_session_id = :sid
+                       OR stripe_invoice_id = :iid
+                    LIMIT 1
+                    FOR UPDATE
+                ");
+                $checkStmt->execute([
+                    ':sid' => $sessionId,
+                    ':iid' => $invoiceId,
+                ]);
+            } else {
+                $checkStmt = $db->prepare("
+                    SELECT id, tokens_granted
+                    FROM subscription_grants
+                    WHERE stripe_session_id = :sid
+                    LIMIT 1
+                    FOR UPDATE
+                ");
+                $checkStmt->execute([':sid' => $sessionId]);
+            }
             $existing = $checkStmt->fetch(PDO::FETCH_ASSOC);
 
             $updUser = $db->prepare("
@@ -966,15 +985,24 @@ class PaymentController {
             return;
         }
 
-        $userStmt = $db->prepare("
-            SELECT id FROM users
-            WHERE stripe_subscription_id = :sub_id OR (:cid IS NOT NULL AND stripe_customer_id = :cid)
-            LIMIT 1
-        ");
-        $userStmt->execute([
-            ':sub_id' => $subscriptionId,
-            ':cid' => $customerId ?: null,
-        ]);
+        if ($customerId) {
+            $userStmt = $db->prepare("
+                SELECT id FROM users
+                WHERE stripe_subscription_id = :sub_id OR stripe_customer_id = :cid
+                LIMIT 1
+            ");
+            $userStmt->execute([
+                ':sub_id' => $subscriptionId,
+                ':cid' => $customerId,
+            ]);
+        } else {
+            $userStmt = $db->prepare("
+                SELECT id FROM users
+                WHERE stripe_subscription_id = :sub_id
+                LIMIT 1
+            ");
+            $userStmt->execute([':sub_id' => $subscriptionId]);
+        }
         $userId = (int)$userStmt->fetchColumn();
         if ($userId <= 0) {
             return;
@@ -1025,21 +1053,37 @@ class PaymentController {
         $isPremiumActive = in_array($status, ['active', 'trialing'], true);
         $nextTier = $isPremiumActive ? 'premium' : 'basic';
 
-        $stmt = $db->prepare("
-            UPDATE users
-            SET account_tier = :tier,
-                subscription_status = :status,
-                subscription_current_period_end = COALESCE(:pend, subscription_current_period_end)
-            WHERE stripe_subscription_id = :sub_id
-               OR (:cid IS NOT NULL AND stripe_customer_id = :cid)
-        ");
-        $stmt->execute([
-            ':tier' => $nextTier,
-            ':status' => $status ?: null,
-            ':pend' => $periodEnd,
-            ':sub_id' => $subscriptionId,
-            ':cid' => $customerId ?: null,
-        ]);
+        if ($customerId) {
+            $stmt = $db->prepare("
+                UPDATE users
+                SET account_tier = :tier,
+                    subscription_status = :status,
+                    subscription_current_period_end = COALESCE(:pend, subscription_current_period_end)
+                WHERE stripe_subscription_id = :sub_id
+                   OR stripe_customer_id = :cid
+            ");
+            $stmt->execute([
+                ':tier' => $nextTier,
+                ':status' => $status ?: null,
+                ':pend' => $periodEnd,
+                ':sub_id' => $subscriptionId,
+                ':cid' => $customerId,
+            ]);
+        } else {
+            $stmt = $db->prepare("
+                UPDATE users
+                SET account_tier = :tier,
+                    subscription_status = :status,
+                    subscription_current_period_end = COALESCE(:pend, subscription_current_period_end)
+                WHERE stripe_subscription_id = :sub_id
+            ");
+            $stmt->execute([
+                ':tier' => $nextTier,
+                ':status' => $status ?: null,
+                ':pend' => $periodEnd,
+                ':sub_id' => $subscriptionId,
+            ]);
+        }
     }
 
     /**

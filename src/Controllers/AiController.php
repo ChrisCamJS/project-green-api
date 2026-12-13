@@ -458,8 +458,60 @@ class AiController {
         $userId = $this->requireAuth();
         $apiKey = $this->getGeminiApiKey();
 
+        $input = json_decode((string)file_get_contents('php://input'), true) ?: [];
+        $purpose = trim((string)($input['purpose'] ?? ''));
+        $confirmTokenFallback = !empty($input['confirm_token_fallback']);
+        $isMealPlannerLive = ($purpose === 'meal_planner_live');
+
+        $db = Database::connect();
+        $remainingFreeMinutes = null;
+        $dailyFreeMinutes = null;
+        $sessionMinutes = 15;
+
+        if ($isMealPlannerLive && empty($_SESSION['is_admin'])) {
+            $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+            $userTier = \App\Services\TierPrivilegesService::getUserTier($db, (int)$userId);
+            if ($userTier === 'premium' && !empty($privileges['premium_free_meal_planner'])) {
+                UsageLogService::ensureSchema($db);
+                $dailyFreeMinutes = (int)($privileges['premium_daily_live_meal_minutes'] ?? 15);
+                $stmt = $db->prepare("
+                    SELECT COUNT(*)
+                    FROM api_usage_logs
+                    WHERE user_id = :uid
+                      AND endpoint = 'ai_live_meal_minute'
+                      AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)
+                ");
+                $stmt->execute([':uid' => $userId]);
+                $usedMinutes = (int)$stmt->fetchColumn();
+                $remainingFreeMinutes = max(0, $dailyFreeMinutes - $usedMinutes);
+
+                if ($remainingFreeMinutes <= 0 && !$confirmTokenFallback) {
+                    $balStmt = $db->prepare("SELECT generation_tokens FROM users WHERE id = :id LIMIT 1");
+                    $balStmt->execute([':id' => $userId]);
+                    $currentBalance = round((float)$balStmt->fetchColumn(), 2);
+
+                    http_response_code(429);
+                    echo json_encode([
+                        'success' => false,
+                        'code' => 'DAILY_LIMIT_REACHED',
+                        'limit_type' => 'meal_planner_live',
+                        'daily_limit' => $dailyFreeMinutes,
+                        'token_cost' => 0.1,
+                        'tokens_remaining' => $currentBalance,
+                        'can_continue_with_tokens' => ($currentBalance >= 0.1),
+                        'message' => "You've reached today's {$dailyFreeMinutes}-minute free Meal Planner Live Audio allowance. You can continue at 0.10 tokens/min.",
+                    ]);
+                    return;
+                }
+
+                if ($remainingFreeMinutes > 0) {
+                    $sessionMinutes = min(15, $remainingFreeMinutes);
+                }
+            }
+        }
+
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $expireTime = $now->modify('+30 minutes')->format('Y-m-d\TH:i:s\Z');
+        $expireTime = $now->modify("+{$sessionMinutes} minutes")->format('Y-m-d\TH:i:s\Z');
         $newSessionExpireTime = $now->modify('+2 minutes')->format('Y-m-d\TH:i:s\Z');
 
         $payload = [
@@ -479,7 +531,7 @@ class AiController {
         }
 
         $adminContextBlock = $this->getActiveAdminContextPromptBlock();
-        UsageLogService::logUsage(Database::connect(), $userId, 'ai_live_token', [
+        UsageLogService::logUsage($db, $userId, 'ai_live_token', [
             'model' => 'gemini-live',
             'estimated_cost_usd' => 0.005,
         ]);
@@ -489,7 +541,44 @@ class AiController {
             'token' => $res['data']['name'],
             'expireTime' => $res['data']['expireTime'] ?? $expireTime,
             'newSessionExpireTime' => $res['data']['newSessionExpireTime'] ?? $newSessionExpireTime,
+            'remainingFreeMinutes' => $remainingFreeMinutes,
+            'dailyFreeMinutes' => $dailyFreeMinutes,
             'adminContext' => $adminContextBlock !== '' ? $adminContextBlock : null,
+        ]);
+    }
+
+    /**
+     * POST /ai/live-minute
+     * Records 1 minute of free Meal Planner Live Audio usage for Premium fair-use tracking.
+     */
+    public function logMealPlannerLiveMinute(): void {
+        $userId = $this->requireAuth();
+        $db = Database::connect();
+        UsageLogService::ensureSchema($db);
+
+        UsageLogService::logUsage($db, $userId, 'ai_live_meal_minute', [
+            'model' => 'gemini-live',
+            'estimated_cost_usd' => 0.01,
+        ]);
+
+        $privileges = \App\Services\TierPrivilegesService::getPrivileges($db);
+        $dailyLimit = (int)($privileges['premium_daily_live_meal_minutes'] ?? 15);
+        $stmt = $db->prepare("
+            SELECT COUNT(*)
+            FROM api_usage_logs
+            WHERE user_id = :uid
+              AND endpoint = 'ai_live_meal_minute'
+              AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)
+        ");
+        $stmt->execute([':uid' => $userId]);
+        $usedMinutes = (int)$stmt->fetchColumn();
+        $remainingMinutes = max(0, $dailyLimit - $usedMinutes);
+
+        echo json_encode([
+            'success' => true,
+            'usedMinutes' => $usedMinutes,
+            'dailyLimit' => $dailyLimit,
+            'remainingMinutes' => $remainingMinutes,
         ]);
     }
 
