@@ -204,7 +204,7 @@ class NotificationController {
             'body' => 'Push notifications are active on your device!',
             'url' => '/profile',
             'icon' => '/pwa-192x192.png',
-            'badge' => '/pwa-192x192.png',
+            'badge' => '/pwa-badge-96x96.png',
         ]);
         echo json_encode([
             "success" => $res['sent'] > 0,
