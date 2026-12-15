@@ -92,7 +92,7 @@ class StoryService {
             $db->exec("
                 CREATE TABLE IF NOT EXISTS recipe_stories (
                     id INT AUTO_INCREMENT PRIMARY KEY,
-                    recipe_id INT NOT NULL,
+                    recipe_id INT NULL DEFAULT NULL,
                     user_id INT NOT NULL,
                     title VARCHAR(200) NOT NULL,
                     slug VARCHAR(240) NOT NULL UNIQUE,
@@ -112,6 +112,16 @@ class StoryService {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
 
+            try {
+                $colStmt = $db->query("SHOW COLUMNS FROM recipe_stories LIKE 'recipe_id'");
+                $colInfo = $colStmt ? $colStmt->fetch(PDO::FETCH_ASSOC) : null;
+                if ($colInfo && strtoupper((string)($colInfo['Null'] ?? '')) === 'NO') {
+                    $db->exec("ALTER TABLE recipe_stories MODIFY COLUMN recipe_id INT NULL DEFAULT NULL");
+                }
+            } catch (\Throwable $ce) {
+                error_log('StoryService recipe_id nullable migration warning: ' . $ce->getMessage());
+            }
+
             $db->exec("
                 CREATE TABLE IF NOT EXISTS story_likes (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -126,6 +136,16 @@ class StoryService {
                         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
+
+            try {
+                $colStmt = $db->query("SHOW COLUMNS FROM recipe_stories LIKE 'recipe_id'");
+                $colInfo = $colStmt ? $colStmt->fetch(PDO::FETCH_ASSOC) : null;
+                if ($colInfo && strtoupper((string)($colInfo['Null'] ?? '')) === 'NO') {
+                    $db->exec("ALTER TABLE recipe_stories MODIFY COLUMN recipe_id INT NULL DEFAULT NULL");
+                }
+            } catch (\Throwable $ce) {
+                error_log('StoryService recipe_id nullable migration warning: ' . $ce->getMessage());
+            }
 
             $notifCols = $db->query("SHOW COLUMNS FROM notifications")->fetchAll(PDO::FETCH_COLUMN);
             if (!in_array('story_slug', $notifCols, true)) {

@@ -27,8 +27,8 @@ class UsdaNutritionService {
     private const NID_FIBER = 1079;
 
     /**
-     * Tracked micronutrients matching the Vault's 13-item panel specification:
-     * Dietary Fiber, Sodium, and Saturated Fat are mandatory first 3; top 10 others follow by % DV.
+     * Tracked micronutrients matching the Vault's 16-item panel specification:
+     * Dietary Fiber, Sodium, and Saturated Fat are mandatory first 3; 13 others follow by % DV.
      */
     private const TRACKED_MICROS = [
         ['id' => 1079, 'name' => 'Dietary Fiber', 'unit' => 'g',   'dv' => 28.0,   'mandatory' => true],
@@ -46,6 +46,7 @@ class UsdaNutritionService {
         ['id' => 1175, 'name' => 'Vitamin B6',    'unit' => 'mg',  'dv' => 1.7,    'mandatory' => false],
         ['id' => 1109, 'name' => 'Vitamin E',     'unit' => 'mg',  'dv' => 15.0,   'mandatory' => false],
         ['id' => 1178, 'name' => 'Vitamin B12',   'unit' => 'mcg', 'dv' => 2.4,    'mandatory' => false],
+        ['id' => 1103, 'name' => 'Selenium',      'unit' => 'mcg', 'dv' => 55.0,   'mandatory' => false],
     ];
 
     private PDO $db;
@@ -404,7 +405,7 @@ class UsdaNutritionService {
         }
 
         usort($optionalMicros, fn($a, $b) => ($b['dv'] <=> $a['dv']));
-        $finalMicros = array_merge($mandatoryMicros, array_slice($optionalMicros, 0, 10));
+        $finalMicros = array_merge($mandatoryMicros, array_slice($optionalMicros, 0, 13));
 
         $macrosArray = [
             'calories' => $perServingCals,
@@ -1079,6 +1080,7 @@ class UsdaNutritionService {
                                     'vitamin_b6_mg' => ['type' => 'NUMBER'],
                                     'vitamin_e_mg' => ['type' => 'NUMBER'],
                                     'vitamin_b12_mcg' => ['type' => 'NUMBER'],
+                                    'selenium_mcg' => ['type' => 'NUMBER'],
                                 ],
                                 'required' => [
                                     'key', 'calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g',
@@ -1153,6 +1155,7 @@ class UsdaNutritionService {
                 'Vitamin B6' => round(max(0.0, (float)($row['vitamin_b6_mg'] ?? 0)), 4),
                 'Vitamin E' => round(max(0.0, (float)($row['vitamin_e_mg'] ?? 0)), 4),
                 'Vitamin B12' => round(max(0.0, (float)($row['vitamin_b12_mcg'] ?? 0)), 4),
+                'Selenium' => round(max(0.0, (float)($row['selenium_mcg'] ?? 0)), 4),
             ];
 
             $profiles[$k] = [

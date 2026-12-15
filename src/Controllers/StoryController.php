@@ -64,8 +64,8 @@ class StoryController {
 
         $payload = [
             'id' => (int)$row['id'],
-            'recipe_id' => (int)$row['recipe_id'],
-            'recipeId' => (int)$row['recipe_id'],
+            'recipe_id' => !empty($row['recipe_id']) ? (int)$row['recipe_id'] : null,
+            'recipeId' => !empty($row['recipe_id']) ? (int)$row['recipe_id'] : null,
             'user_id' => (int)$row['user_id'],
             'userId' => (int)$row['user_id'],
             'authorId' => (int)$row['user_id'],
@@ -425,7 +425,7 @@ class StoryController {
         $rawCoverImage = trim((string)($data['cover_image'] ?? $data['coverImage'] ?? ''));
         $status = ($data['status'] ?? 'published') === 'draft' ? 'draft' : 'published';
 
-        if ($recipeId <= 0) {
+        if ($recipeId <= 0 && !$isAdmin) {
             http_response_code(400);
             echo json_encode([
                 'success' => false,
@@ -447,18 +447,21 @@ class StoryController {
             $title = mb_substr($title, 0, 200, 'UTF-8');
         }
 
-        // Verify linked recipe exists
-        $recipeStmt = $this->db->prepare("SELECT id, user_id, title, image_url, is_public FROM recipes WHERE id = ? LIMIT 1");
-        $recipeStmt->execute([$recipeId]);
-        $recipe = $recipeStmt->fetch(PDO::FETCH_ASSOC);
+        $recipe = null;
+        if ($recipeId > 0) {
+            // Verify linked recipe exists
+            $recipeStmt = $this->db->prepare("SELECT id, user_id, title, image_url, is_public FROM recipes WHERE id = ? LIMIT 1");
+            $recipeStmt->execute([$recipeId]);
+            $recipe = $recipeStmt->fetch(PDO::FETCH_ASSOC);
 
-        if (!$recipe) {
-            http_response_code(404);
-            echo json_encode([
-                'success' => false,
-                'message' => 'The linked recipe could not be found in the Vault.',
-            ]);
-            return;
+            if (!$recipe) {
+                http_response_code(404);
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'The linked recipe could not be found in the Vault.',
+                ]);
+                return;
+            }
         }
 
         // Sanitize HTML body against stored XSS
@@ -508,8 +511,9 @@ class StoryController {
                 VALUES
                     (:recipe_id, :user_id, :title, :slug, :excerpt, :cover_image, :content_html, :read_time_minutes, :status)
             ");
+            $normalizedRecipeId = $recipeId > 0 ? $recipeId : null;
             $insertStmt->execute([
-                ':recipe_id' => $recipeId,
+                ':recipe_id' => $normalizedRecipeId,
                 ':user_id' => $userId,
                 ':title' => $title,
                 ':slug' => $slug,
@@ -545,7 +549,7 @@ class StoryController {
                 'slug' => $slug,
                 'story' => [
                     'id' => $storyId,
-                    'recipeId' => $recipeId,
+                    'recipeId' => $normalizedRecipeId,
                     'userId' => $userId,
                     'authorName' => $authorUsername,
                     'title' => $title,

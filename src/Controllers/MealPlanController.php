@@ -224,6 +224,7 @@ class MealPlanController {
         'Vitamin B6' => ['unit' => 'mg', 'dv' => 1.7],
         'Vitamin E' => ['unit' => 'mg', 'dv' => 15.0],
         'Vitamin B12' => ['unit' => 'mcg', 'dv' => 2.4],
+        'Selenium' => ['unit' => 'mcg', 'dv' => 55.0],
     ];
 
     private function fetchRecipeMetaByIds(PDO $db, array $recipeIds): array {
