@@ -940,8 +940,22 @@ class MealPlanController {
      * Searches curated condiments + USDA FoodData Central database for sauces, condiments, and sides.
      */
     public function searchUsdaFoods() {
-        $this->requireAuth();
+        $userId = $this->requireAuth();
         $db = Database::connect();
+
+        if (!empty($_GET['explorer'])) {
+            $isAdmin = !empty($_SESSION['is_admin']);
+            if (!\App\Services\TierPrivilegesService::isUserPremiumOrAdmin($db, (int)$userId, $isAdmin)) {
+                http_response_code(403);
+                echo json_encode([
+                    'success' => false,
+                    'code' => 'PREMIUM_REQUIRED',
+                    'message' => 'USDA Food Explorer is a Premium Membership feature.',
+                ]);
+                return;
+            }
+        }
+
         $query = trim((string)($_GET['q'] ?? ''));
 
         $usda = new UsdaNutritionService($db);
