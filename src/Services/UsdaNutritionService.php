@@ -1954,12 +1954,35 @@ class UsdaNutritionService {
 
         // 3. Query live USDA FoodData Central for richer/specific matches
         if (count($results) < $limit) {
+            $isDryStapleQuery = (bool)preg_match(
+                '/\b(rice|quinoa|oats?|oatmeal|pasta|spaghetti|macaroni|penne|noodles?|lentils?|chickpeas?|beans?|farro|barley|couscous|bulgur|millet|buckwheat|polenta|grits|amaranth|teff)\b/i',
+                $trimmed
+            );
+            $hasPrepWord = (bool)preg_match(
+                '/\b(cooked|boiled|steamed|canned|dry|raw|uncooked)\b/i',
+                $trimmed
+            );
+
+            $searchQueries = ['q' => $trimmed];
+            if ($isDryStapleQuery && !$hasPrepWord) {
+                $searchQueries['qCooked'] = $trimmed . ' cooked';
+                if (preg_match('/\brice\b/i', $trimmed)) {
+                    $searchQueries['qGenericCooked'] = preg_match('/\b(brown|wild|black|forbidden)\b/i', $trimmed)
+                        ? 'brown rice cooked'
+                        : 'white rice cooked';
+                }
+            }
+
             $apiResp = $this->multiPostUsdaSearch(
-                ['q' => $trimmed],
+                $searchQueries,
                 ['Foundation', 'SR Legacy', 'Survey (FNDDS)', 'Branded'],
                 15
             );
-            $foods = $apiResp['q']['foods'] ?? [];
+            $foods = array_merge(
+                $apiResp['qCooked']['foods'] ?? [],
+                $apiResp['q']['foods'] ?? [],
+                $apiResp['qGenericCooked']['foods'] ?? []
+            );
             $cacheInsert = $this->db->prepare("
                 INSERT INTO usda_food_cache (query_key, fdc_id, description, data_type, nutrients_json)
                 VALUES (?, ?, ?, ?, ?)
