@@ -1971,6 +1971,10 @@ class UsdaNutritionService {
                         ? 'brown rice cooked'
                         : 'white rice cooked';
                 }
+            } elseif ($isDryStapleQuery && preg_match('/\brice\b/i', $trimmed) && preg_match('/\bcooked\b/i', $trimmed)) {
+                $searchQueries['qGenericCooked'] = preg_match('/\b(brown|wild|black|forbidden)\b/i', $trimmed)
+                    ? 'brown rice cooked'
+                    : 'white rice cooked';
             }
 
             $apiResp = $this->multiPostUsdaSearch(
