@@ -1466,6 +1466,114 @@ class UsdaNutritionService {
     private function getCuratedCondimentCatalog(): array {
         return [
             [
+                'fdc_id' => 169757,
+                'description' => 'Jasmine Rice, Cooked',
+                'category' => 'side',
+                'data_type' => 'SR Legacy',
+                'defaultUnit' => 'cup',
+                'defaultAmount' => 1.0,
+                'servingGrams' => 158.0,
+                'servingLabel' => '1 cup cooked (158g)',
+                'portions' => [
+                    ['id' => 'cup', 'label' => 'cup cooked (158g)', 'gramsPerUnit' => 158.0],
+                    ['id' => '1/2 cup', 'label' => '1/2 cup cooked (79g)', 'gramsPerUnit' => 79.0],
+                ],
+                'per100g' => [
+                    'calories' => 130, 'protein_g' => 2.69, 'carbs_g' => 28.17, 'fat_g' => 0.28, 'fiber_g' => 0.4,
+                    'micros' => ['Dietary Fiber' => 0.4, 'Sodium' => 1, 'Saturated Fat' => 0.08, 'Potassium' => 35, 'Iron' => 1.2, 'Calcium' => 10, 'Magnesium' => 12, 'Zinc' => 0.49, 'Folate' => 58, 'Vitamin B6' => 0.09, 'Selenium' => 7.5],
+                ],
+            ],
+            [
+                'fdc_id' => 169757,
+                'description' => 'Basmati Rice, Cooked',
+                'category' => 'side',
+                'data_type' => 'SR Legacy',
+                'defaultUnit' => 'cup',
+                'defaultAmount' => 1.0,
+                'servingGrams' => 158.0,
+                'servingLabel' => '1 cup cooked (158g)',
+                'portions' => [
+                    ['id' => 'cup', 'label' => 'cup cooked (158g)', 'gramsPerUnit' => 158.0],
+                    ['id' => '1/2 cup', 'label' => '1/2 cup cooked (79g)', 'gramsPerUnit' => 79.0],
+                ],
+                'per100g' => [
+                    'calories' => 130, 'protein_g' => 2.69, 'carbs_g' => 28.17, 'fat_g' => 0.28, 'fiber_g' => 0.4,
+                    'micros' => ['Dietary Fiber' => 0.4, 'Sodium' => 1, 'Saturated Fat' => 0.08, 'Potassium' => 35, 'Iron' => 1.2, 'Calcium' => 10, 'Magnesium' => 12, 'Zinc' => 0.49, 'Folate' => 58, 'Vitamin B6' => 0.09, 'Selenium' => 7.5],
+                ],
+            ],
+            [
+                'fdc_id' => 169757,
+                'description' => 'White Rice, Long-Grain, Cooked',
+                'category' => 'side',
+                'data_type' => 'SR Legacy',
+                'defaultUnit' => 'cup',
+                'defaultAmount' => 1.0,
+                'servingGrams' => 158.0,
+                'servingLabel' => '1 cup cooked (158g)',
+                'portions' => [
+                    ['id' => 'cup', 'label' => 'cup cooked (158g)', 'gramsPerUnit' => 158.0],
+                    ['id' => '1/2 cup', 'label' => '1/2 cup cooked (79g)', 'gramsPerUnit' => 79.0],
+                ],
+                'per100g' => [
+                    'calories' => 130, 'protein_g' => 2.69, 'carbs_g' => 28.17, 'fat_g' => 0.28, 'fiber_g' => 0.4,
+                    'micros' => ['Dietary Fiber' => 0.4, 'Sodium' => 1, 'Saturated Fat' => 0.08, 'Potassium' => 35, 'Iron' => 1.2, 'Calcium' => 10, 'Magnesium' => 12, 'Zinc' => 0.49, 'Folate' => 58, 'Vitamin B6' => 0.09, 'Selenium' => 7.5],
+                ],
+            ],
+            [
+                'fdc_id' => 169704,
+                'description' => 'Brown Rice, Long-Grain, Cooked',
+                'category' => 'side',
+                'data_type' => 'SR Legacy',
+                'defaultUnit' => 'cup',
+                'defaultAmount' => 1.0,
+                'servingGrams' => 195.0,
+                'servingLabel' => '1 cup cooked (195g)',
+                'portions' => [
+                    ['id' => 'cup', 'label' => 'cup cooked (195g)', 'gramsPerUnit' => 195.0],
+                    ['id' => '1/2 cup', 'label' => '1/2 cup cooked (97.5g)', 'gramsPerUnit' => 97.5],
+                ],
+                'per100g' => [
+                    'calories' => 123, 'protein_g' => 2.74, 'carbs_g' => 25.58, 'fat_g' => 0.97, 'fiber_g' => 1.6,
+                    'micros' => ['Dietary Fiber' => 1.6, 'Sodium' => 4, 'Saturated Fat' => 0.25, 'Potassium' => 86, 'Iron' => 0.56, 'Calcium' => 3, 'Magnesium' => 39, 'Zinc' => 0.71, 'Folate' => 9, 'Vitamin B6' => 0.12, 'Vitamin E' => 0.19, 'Selenium' => 5.8],
+                ],
+            ],
+            [
+                'fdc_id' => 168917,
+                'description' => 'Quinoa, Cooked',
+                'category' => 'side',
+                'data_type' => 'SR Legacy',
+                'defaultUnit' => 'cup',
+                'defaultAmount' => 1.0,
+                'servingGrams' => 185.0,
+                'servingLabel' => '1 cup cooked (185g)',
+                'portions' => [
+                    ['id' => 'cup', 'label' => 'cup cooked (185g)', 'gramsPerUnit' => 185.0],
+                    ['id' => '1/2 cup', 'label' => '1/2 cup cooked (92.5g)', 'gramsPerUnit' => 92.5],
+                ],
+                'per100g' => [
+                    'calories' => 120, 'protein_g' => 4.4, 'carbs_g' => 21.3, 'fat_g' => 1.92, 'fiber_g' => 2.8,
+                    'micros' => ['Dietary Fiber' => 2.8, 'Sodium' => 7, 'Saturated Fat' => 0.23, 'Potassium' => 172, 'Iron' => 1.49, 'Calcium' => 17, 'Magnesium' => 64, 'Zinc' => 1.09, 'Folate' => 42, 'Vitamin B6' => 0.12, 'Vitamin E' => 0.63, 'Selenium' => 2.8],
+                ],
+            ],
+            [
+                'fdc_id' => 173905,
+                'description' => 'Oatmeal / Rolled Oats, Cooked',
+                'category' => 'side',
+                'data_type' => 'SR Legacy',
+                'defaultUnit' => 'cup',
+                'defaultAmount' => 1.0,
+                'servingGrams' => 234.0,
+                'servingLabel' => '1 cup cooked (234g)',
+                'portions' => [
+                    ['id' => 'cup', 'label' => 'cup cooked (234g)', 'gramsPerUnit' => 234.0],
+                    ['id' => '1/2 cup', 'label' => '1/2 cup cooked (117g)', 'gramsPerUnit' => 117.0],
+                ],
+                'per100g' => [
+                    'calories' => 71, 'protein_g' => 2.54, 'carbs_g' => 12.0, 'fat_g' => 1.52, 'fiber_g' => 1.7,
+                    'micros' => ['Dietary Fiber' => 1.7, 'Sodium' => 4, 'Saturated Fat' => 0.27, 'Potassium' => 70, 'Iron' => 0.9, 'Calcium' => 9, 'Magnesium' => 27, 'Zinc' => 1.0, 'Folate' => 6, 'Vitamin B6' => 0.02, 'Vitamin E' => 0.08, 'Selenium' => 5.4],
+                ],
+            ],
+            [
                 'fdc_id' => 168556,
                 'description' => 'Tomato Ketchup (Catsup)',
                 'category' => 'condiment',
@@ -1914,12 +2022,26 @@ class UsdaNutritionService {
         $results = [];
         $seenDescs = [];
 
-        // 1. Check curated quick-condiment catalog first
-        foreach ($curated as $item) {
-            $descLower = mb_strtolower($item['description']);
-            if (str_contains($descLower, $qLower)) {
-                $seenDescs[$descLower] = true;
-                $results[] = $this->formatUsdaSearchItem($item, $item['category'] ?? 'condiment');
+        // 1. Check curated quick-condiment & cooked-staple catalog first (supports word-order agnostic token match)
+        $queryTokens = array_values(array_filter(preg_split('/[^a-z0-9]+/i', $qLower), fn($t) => strlen($t) >= 2));
+        $wantsDry = (bool)preg_match('/\b(dry|raw|uncooked)\b/i', $qLower);
+        if (!$wantsDry) {
+            foreach ($curated as $item) {
+                $descLower = mb_strtolower($item['description']);
+                $matchedCurated = str_contains($descLower, $qLower);
+                if (!$matchedCurated && !empty($queryTokens)) {
+                    $matchedCurated = true;
+                    foreach ($queryTokens as $tok) {
+                        if (!str_contains($descLower, $tok)) {
+                            $matchedCurated = false;
+                            break;
+                        }
+                    }
+                }
+                if ($matchedCurated) {
+                    $seenDescs[$descLower] = true;
+                    $results[] = $this->formatUsdaSearchItem($item, $item['category'] ?? 'condiment');
+                }
             }
         }
 
@@ -1984,8 +2106,8 @@ class UsdaNutritionService {
             );
             $foods = array_merge(
                 $apiResp['qCooked']['foods'] ?? [],
-                $apiResp['q']['foods'] ?? [],
-                $apiResp['qGenericCooked']['foods'] ?? []
+                $apiResp['qGenericCooked']['foods'] ?? [],
+                $apiResp['q']['foods'] ?? []
             );
             $cacheInsert = $this->db->prepare("
                 INSERT INTO usda_food_cache (query_key, fdc_id, description, data_type, nutrients_json)
@@ -2103,6 +2225,33 @@ class UsdaNutritionService {
                 }
             }
         }
+
+        // 5. Sort whole-food USDA databases (SR Legacy / Foundation / Survey) above Branded items
+        $isStapleQuery = (bool)preg_match(
+            '/\b(rice|quinoa|oats?|oatmeal|pasta|spaghetti|macaroni|penne|noodles?|lentils?|chickpeas?|beans?|farro|barley|couscous|bulgur|millet|buckwheat)\b/i',
+            $qLower
+        );
+        usort($results, function ($a, $b) use ($isStapleQuery, $wantsDry) {
+            $scoreItem = function ($item) use ($isStapleQuery, $wantsDry) {
+                $dt = strtolower((string)($item['data_type'] ?? ''));
+                $desc = strtolower((string)($item['description'] ?? ''));
+                $kcal = (float)($item['per100g']['calories'] ?? $item['calories'] ?? 0);
+                $s = 0;
+                if (str_contains($dt, 'sr legacy')) $s += 30;
+                elseif (str_contains($dt, 'foundation')) $s += 28;
+                elseif (str_contains($dt, 'survey')) $s += 20;
+                elseif (str_contains($dt, 'emma')) $s += 10;
+                elseif (str_contains($dt, 'branded')) $s -= 20;
+
+                if ($isStapleQuery && !$wantsDry) {
+                    if (preg_match('/\b(cooked|boiled|steamed)\b/', $desc)) $s += 25;
+                    elseif (preg_match('/\b(uncooked|dry|raw)\b/', $desc)) $s -= 25;
+                    if (str_contains($dt, 'branded') && $kcal >= 180) $s -= 30;
+                }
+                return $s;
+            };
+            return $scoreItem($b) <=> $scoreItem($a);
+        });
 
         return array_slice($results, 0, $limit);
     }

@@ -368,7 +368,16 @@ class StoryController {
             $currentUser = $this->requireAuth();
             $userId = (int)$currentUser['id'];
 
-            $data = json_decode(file_get_contents('php://input'), true) ?: [];
+            $rawBody = (string)file_get_contents('php://input');
+            if ($rawBody === '' && !empty($_SERVER['CONTENT_LENGTH']) && (int)$_SERVER['CONTENT_LENGTH'] > 0) {
+                http_response_code(413);
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Image file is too large for the server upload limit. Please try a smaller photo.',
+                ]);
+                return;
+            }
+            $data = json_decode($rawBody, true) ?: [];
             $rawImage = trim((string)($data['image'] ?? ''));
             $role = ($data['role'] ?? 'inline') === 'cover' ? 'cover' : 'inline';
 
