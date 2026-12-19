@@ -310,10 +310,10 @@ class AdminController {
         $stmt = $db->prepare("
             SELECT id, username, email, account_tier, subscription_status, subscription_current_period_end, generation_tokens
             FROM users
-            WHERE username = :ident OR email = :ident
+            WHERE username = :ident1 OR email = :ident2
             LIMIT 1
         ");
-        $stmt->execute([':ident' => $identifier]);
+        $stmt->execute([':ident1' => $identifier, ':ident2' => $identifier]);
         $target = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$target) {

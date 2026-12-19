@@ -157,6 +157,7 @@ class AiController {
      * Proxies text chat requests to Gemini without exposing the API key to the browser.
      */
     public function chat(): void {
+        try {
         $userId = $this->requireAuth();
         $apiKey = $this->getGeminiApiKey();
 
@@ -375,6 +376,11 @@ class AiController {
             $responsePayload['tokensRemaining'] = $updatedTokenBalance;
         }
         echo json_encode($responsePayload);
+        } catch (\Throwable $e) {
+            error_log('AiController::chat error: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'AI chat server error: ' . $e->getMessage()]);
+        }
     }
 
     /**

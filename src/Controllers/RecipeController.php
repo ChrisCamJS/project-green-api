@@ -312,6 +312,15 @@ public function getAllRecipes() {
                 $isFollowedAuthor = (bool)$followStmt->fetchColumn();
             }
 
+            $isFavorited = false;
+            if ($currentUserId > 0) {
+                $favStmt = $this->db->prepare("SELECT 1 FROM recipe_favorites WHERE user_id = ? AND recipe_id = ? LIMIT 1");
+                $favStmt->execute([$currentUserId, $id]);
+                $isFavorited = (bool)$favStmt->fetchColumn();
+            }
+            $recipe['is_favorite'] = $isFavorited;
+            $recipe['isFavorited'] = $isFavorited;
+
             $parentRecipeId = !empty($recipe['parent_recipe_id']) ? (int)$recipe['parent_recipe_id'] : null;
             $rootRecipeId = !empty($recipe['root_recipe_id']) ? (int)$recipe['root_recipe_id'] : null;
 
@@ -937,9 +946,12 @@ public function getAllRecipes() {
                 "message" => $msg,
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             // Something broke. Cancel the entire transaction.
-            $db->rollBack();
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            error_log('RecipeController::saveGeneratedRecipe error: ' . $e->getMessage());
             http_response_code(500);
             echo json_encode(["success" => false, "message" => "Database error: " . $e->getMessage()]);
         }

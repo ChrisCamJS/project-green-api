@@ -3,6 +3,21 @@
 // Suppress raw PHP error output in HTTP responses to prevent path/stack trace leaks
 ini_set('display_errors', '0');
 
+register_shutdown_function(function () {
+    $err = error_get_last();
+    if ($err && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        error_log(sprintf('Fatal error: %s in %s:%d', $err['message'], $err['file'], $err['line']));
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json');
+        }
+        echo json_encode([
+            'success' => false,
+            'message' => 'Server fatal error: ' . $err['message'] . ' (' . basename($err['file']) . ':' . $err['line'] . ')',
+        ]);
+    }
+});
+
 // ==============================================================================
 // 1. ORIGIN VALIDATION (THE BOUNCER)
 // ==============================================================================
