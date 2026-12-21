@@ -720,6 +720,113 @@ class ProfileController {
     }
 
     /**
+     * DELETE /users/me
+     * Permanently deletes the currently authenticated user's own account and associated data.
+     * Requires password confirmation. Admin accounts are protected from self-deletion here.
+     */
+    public function deleteOwnAccount() {
+        $userId = $this->requireAuth();
+        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $password = (string)($data['password'] ?? '');
+
+        if ($password === '') {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Please enter your password to confirm account deletion."]);
+            return;
+        }
+
+        $stmt = $this->db->prepare("SELECT id, username, is_admin, password_hash FROM users WHERE id = ? LIMIT 1");
+        $stmt->execute([$userId]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$user) {
+            http_response_code(404);
+            echo json_encode(["success" => false, "message" => "Account not found."]);
+            return;
+        }
+
+        if (!empty($user['is_admin'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Admin accounts cannot be self-deleted from profile settings."]);
+            return;
+        }
+
+        if (empty($user['password_hash']) || !password_verify($password, $user['password_hash'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "message" => "Incorrect password. Your account was not deleted."]);
+            return;
+        }
+
+        try {
+            $this->db->beginTransaction();
+
+            $cleanupQueries = [
+                "DELETE FROM api_usage_logs WHERE user_id = ?",
+                "DELETE FROM notifications WHERE user_id = ? OR actor_user_id = ?",
+                "DELETE FROM user_achievements WHERE user_id = ?",
+                "DELETE FROM recent_chats WHERE user_id = ?",
+                "DELETE FROM meal_plans WHERE user_id = ?",
+                "DELETE FROM favorites WHERE user_id = ?",
+                "DELETE FROM recipe_favorites WHERE user_id = ?",
+                "DELETE FROM follows WHERE follower_id = ? OR followed_id = ?",
+                "DELETE FROM user_follows WHERE follower_id = ? OR followed_id = ?",
+                "DELETE FROM recipe_comments WHERE user_id = ?",
+                "DELETE FROM story_likes WHERE user_id = ?",
+                "DELETE FROM recipe_stories WHERE user_id = ?",
+                "DELETE FROM push_subscriptions WHERE user_id = ?",
+                "DELETE FROM recipes WHERE user_id = ?",
+            ];
+
+            foreach ($cleanupQueries as $q) {
+                try {
+                    $del = $this->db->prepare($q);
+                    $paramCount = substr_count($q, '?');
+                    $del->execute($paramCount === 2 ? [$userId, $userId] : [$userId]);
+                } catch (\Throwable $ignore) {
+                    // Skip optional/differently-named tables
+                }
+            }
+
+            $userDel = $this->db->prepare("DELETE FROM users WHERE id = ?");
+            $userDel->execute([$userId]);
+            $this->db->commit();
+
+            // Tear down session cleanly
+            if (session_status() === PHP_SESSION_NONE) {
+                session_start();
+            }
+            $_SESSION = [];
+            if (ini_get('session.use_cookies')) {
+                $params = session_get_cookie_params();
+                setcookie(
+                    session_name(),
+                    '',
+                    time() - 42000,
+                    $params['path'],
+                    $params['domain'],
+                    $params['secure'],
+                    $params['httponly']
+                );
+            }
+            @session_destroy();
+
+            echo json_encode([
+                "success" => true,
+                "message" => "Your account and associated data have been permanently deleted."
+            ]);
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            http_response_code(500);
+            echo json_encode([
+                "success" => false,
+                "message" => "Failed to delete your account. Please try again or contact support."
+            ]);
+        }
+    }
+
+    /**
      * POST /users/follow
      * Follows or unfollows another user.
      */
