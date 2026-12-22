@@ -269,8 +269,8 @@ class StoryService {
 
                 $val = trim((string)$node->getAttribute($attrName));
                 if ($lowerAttr === 'class') {
-                    if ($tag === 'figure' && $val === 'story-video-embed') {
-                        $node->setAttribute('class', 'story-video-embed');
+                    if ($tag === 'figure' && in_array($val, ['story-video-embed', 'story-image-slider'], true)) {
+                        $node->setAttribute('class', $val);
                     } else {
                         $node->removeAttribute($attrName);
                     }
