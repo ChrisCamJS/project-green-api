@@ -662,13 +662,25 @@ class AdminController {
                     }
                 }
 
-                // 3. Replace ingredients if provided
-                if (isset($updates['ingredients']) && is_array($updates['ingredients'])) {
+                // 3. Replace ingredients if provided (non-empty array guard prevents accidental wipes)
+                if (isset($updates['ingredients']) && is_array($updates['ingredients']) && count($updates['ingredients']) > 0) {
                     $db->prepare("DELETE FROM ingredients WHERE recipe_id = :rid")->execute([':rid' => $recipeId]);
                     $ingStmt = $db->prepare(
                         "INSERT INTO ingredients (recipe_id, quantity, unit, ingredient_name, notes)
                          VALUES (:rid, :qty, :unit, :name, :notes)"
                     );
+                    $normalizeQty = static function ($rawQty): string {
+                        $str = trim((string)$rawQty);
+                        if ($str === '') return '';
+                        // Convert fraction strings like "1/3" or "1 1/2" to numeric decimal string
+                        if (preg_match('/^(\d+)\s+(\d+)\s*\/\s*(\d+)$/', $str, $m) && (int)$m[3] > 0) {
+                            return (string)round((int)$m[1] + ((int)$m[2] / (int)$m[3]), 4);
+                        }
+                        if (preg_match('/^(\d+)\s*\/\s*(\d+)$/', $str, $m) && (int)$m[2] > 0) {
+                            return (string)round((int)$m[1] / (int)$m[2], 4);
+                        }
+                        return $str;
+                    };
                     foreach ($updates['ingredients'] as $ing) {
                         if (is_string($ing)) {
                             $ingStmt->execute([
@@ -681,7 +693,7 @@ class AdminController {
                         } elseif (is_array($ing)) {
                             $ingStmt->execute([
                                 ':rid' => $recipeId,
-                                ':qty' => (string)($ing['quantity'] ?? ''),
+                                ':qty' => $normalizeQty($ing['quantity'] ?? ''),
                                 ':unit' => (string)($ing['unit'] ?? ''),
                                 ':name' => (string)($ing['ingredient_name'] ?? $ing['name'] ?? ''),
                                 ':notes' => (string)($ing['notes'] ?? '')
