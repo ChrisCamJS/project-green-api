@@ -19,6 +19,7 @@ class TierPrivilegesService {
             'premium_upgraded_audio' => true,
             'basic_daily_chat_limit' => 20,
             'basic_daily_draft_limit' => 10,
+            'basic_daily_ingredient_check_limit' => 5,
             'basic_can_create_stories' => false,
             'basic_can_create_variants' => false,
         ];
@@ -65,6 +66,7 @@ class TierPrivilegesService {
             'premium_upgraded_audio',
             'daily_free_chat_limit',
             'daily_free_draft_limit',
+            'daily_free_ingredient_checks_limit',
             'basic_can_create_stories',
             'basic_can_create_variants',
         ];
@@ -95,6 +97,7 @@ class TierPrivilegesService {
                 'premium_upgraded_audio' => $toBool($rows['premium_upgraded_audio'] ?? null, $defaults['premium_upgraded_audio']),
                 'basic_daily_chat_limit' => $toInt($rows['daily_free_chat_limit'] ?? null, $defaults['basic_daily_chat_limit']),
                 'basic_daily_draft_limit' => $toInt($rows['daily_free_draft_limit'] ?? null, $defaults['basic_daily_draft_limit']),
+                'basic_daily_ingredient_check_limit' => $toInt($rows['daily_free_ingredient_checks_limit'] ?? null, $defaults['basic_daily_ingredient_check_limit']),
                 'basic_can_create_stories' => $toBool($rows['basic_can_create_stories'] ?? null, $defaults['basic_can_create_stories']),
                 'basic_can_create_variants' => $toBool($rows['basic_can_create_variants'] ?? null, $defaults['basic_can_create_variants']),
             ];

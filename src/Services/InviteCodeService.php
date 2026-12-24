@@ -78,8 +78,9 @@ class InviteCodeService {
         self::ensureSchema($db);
         $chatLimit = 20;
         $draftLimit = 10;
+        $ingredientLimit = 5;
         try {
-            $stmt = $db->query("SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN ('daily_free_chat_limit', 'daily_free_draft_limit')");
+            $stmt = $db->query("SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN ('daily_free_chat_limit', 'daily_free_draft_limit', 'daily_free_ingredient_checks_limit')");
             $rows = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
             if (isset($rows['daily_free_chat_limit']) && is_numeric($rows['daily_free_chat_limit'])) {
                 $chatLimit = max(0, min(10000, (int)$rows['daily_free_chat_limit']));
@@ -87,16 +88,20 @@ class InviteCodeService {
             if (isset($rows['daily_free_draft_limit']) && is_numeric($rows['daily_free_draft_limit'])) {
                 $draftLimit = max(0, min(10000, (int)$rows['daily_free_draft_limit']));
             }
+            if (isset($rows['daily_free_ingredient_checks_limit']) && is_numeric($rows['daily_free_ingredient_checks_limit'])) {
+                $ingredientLimit = max(0, min(10000, (int)$rows['daily_free_ingredient_checks_limit']));
+            }
         } catch (\Throwable $e) {
             error_log('getDailyAiLimits warning: ' . $e->getMessage());
         }
         return [
             'daily_free_chat_limit' => $chatLimit,
             'daily_free_draft_limit' => $draftLimit,
+            'daily_free_ingredient_checks_limit' => $ingredientLimit,
         ];
     }
 
-    public static function setDailyAiLimits(PDO $db, int $chatLimit, int $draftLimit): void {
+    public static function setDailyAiLimits(PDO $db, int $chatLimit, int $draftLimit, ?int $ingredientLimit = null): void {
         self::ensureSchema($db);
         $normalizedChat = max(0, min(10000, $chatLimit));
         $normalizedDraft = max(0, min(10000, $draftLimit));
@@ -107,6 +112,10 @@ class InviteCodeService {
         ");
         $stmt->execute([':k' => 'daily_free_chat_limit', ':v' => (string)$normalizedChat]);
         $stmt->execute([':k' => 'daily_free_draft_limit', ':v' => (string)$normalizedDraft]);
+        if ($ingredientLimit !== null) {
+            $normalizedIng = max(0, min(10000, $ingredientLimit));
+            $stmt->execute([':k' => 'daily_free_ingredient_checks_limit', ':v' => (string)$normalizedIng]);
+        }
     }
 
     public static function formatRow(array $row): array {

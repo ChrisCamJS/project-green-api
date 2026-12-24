@@ -14,6 +14,7 @@ $router->add('GET', '/recipes/lineage', 'RecipeController', 'getRecipeLineage');
 
 // AUTHENTICATION & USERS
 $router->add('POST', '/login', 'AuthController', 'login');
+$router->add('POST', '/auth/google', 'AuthController', 'googleAuth');
 $router->add('POST', '/register', 'AuthController', 'register');
 $router->add('POST', '/verify-email', 'AuthController', 'verifyEmail');
 $router->add('POST', '/resend-verification', 'AuthController', 'resendVerification');

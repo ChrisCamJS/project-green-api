@@ -209,6 +209,7 @@ class AdminController {
             "success" => true,
             "daily_free_chat_limit" => $limits['daily_free_chat_limit'],
             "daily_free_draft_limit" => $limits['daily_free_draft_limit'],
+            "daily_free_ingredient_checks_limit" => $limits['daily_free_ingredient_checks_limit'],
         ]);
     }
 
@@ -224,29 +225,34 @@ class AdminController {
         $data = json_decode($raw_input, true) ?: [];
         $rawChat = $data['daily_free_chat_limit'] ?? null;
         $rawDraft = $data['daily_free_draft_limit'] ?? null;
+        $rawIng = $data['daily_free_ingredient_checks_limit'] ?? null;
 
         if (
             $rawChat === null || $rawChat === '' || is_bool($rawChat) || !is_numeric($rawChat) || (int)$rawChat < 0 || (int)$rawChat > 10000 ||
-            $rawDraft === null || $rawDraft === '' || is_bool($rawDraft) || !is_numeric($rawDraft) || (int)$rawDraft < 0 || (int)$rawDraft > 10000
+            $rawDraft === null || $rawDraft === '' || is_bool($rawDraft) || !is_numeric($rawDraft) || (int)$rawDraft < 0 || (int)$rawDraft > 10000 ||
+            ($rawIng !== null && $rawIng !== '' && (is_bool($rawIng) || !is_numeric($rawIng) || (int)$rawIng < 0 || (int)$rawIng > 10000))
         ) {
             http_response_code(400);
             echo json_encode([
                 "success" => false,
-                "message" => "Daily free chat and recipe draft limits must be whole numbers between 0 and 10,000."
+                "message" => "Daily free limits must be whole numbers between 0 and 10,000."
             ]);
             return;
         }
 
         $chatLimit = (int)$rawChat;
         $draftLimit = (int)$rawDraft;
+        $ingLimit = ($rawIng !== null && $rawIng !== '') ? (int)$rawIng : null;
         $db = \App\Database::connect();
-        \App\Services\InviteCodeService::setDailyAiLimits($db, $chatLimit, $draftLimit);
+        \App\Services\InviteCodeService::setDailyAiLimits($db, $chatLimit, $draftLimit, $ingLimit);
+        $saved = \App\Services\InviteCodeService::getDailyAiLimits($db);
 
         echo json_encode([
             "success" => true,
-            "daily_free_chat_limit" => $chatLimit,
-            "daily_free_draft_limit" => $draftLimit,
-            "message" => "Daily limits updated: {$chatLimit} free chats/day, {$draftLimit} free drafts/day.",
+            "daily_free_chat_limit" => $saved['daily_free_chat_limit'],
+            "daily_free_draft_limit" => $saved['daily_free_draft_limit'],
+            "daily_free_ingredient_checks_limit" => $saved['daily_free_ingredient_checks_limit'],
+            "message" => "Daily limits updated: {$saved['daily_free_chat_limit']} chats/day, {$saved['daily_free_draft_limit']} drafts/day, {$saved['daily_free_ingredient_checks_limit']} ingredient checks/day.",
         ]);
     }
 

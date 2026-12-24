@@ -704,4 +704,287 @@ class AuthController {
             echo json_encode(["success" => false, "message" => "Failed to deduct token. Lucky you!"]);
         }
     }
+
+    public function googleAuth() {
+        $raw_input = file_get_contents("php://input");
+        $data = json_decode($raw_input, true) ?? [];
+        $credential = trim((string)($data['credential'] ?? ''));
+        $invite_code = trim((string)($data['inviteCode'] ?? ''));
+
+        if ($credential === '') {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Missing Google sign-in credential."]);
+            return;
+        }
+
+        $env = \App\Database::loadEnv();
+        $googleClientId = trim((string)($env['GOOGLE_CLIENT_ID'] ?? ''));
+        if ($googleClientId === '') {
+            http_response_code(500);
+            echo json_encode(["success" => false, "message" => "Google Sign-In is not configured on the server."]);
+            return;
+        }
+
+        // Verify the Google ID token via Google's tokeninfo endpoint
+        $tokenInfoUrl = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($credential);
+        $tokenJson = false;
+        if (function_exists('curl_init')) {
+            $ch = curl_init($tokenInfoUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 10,
+                CURLOPT_SSL_VERIFYPEER => true,
+            ]);
+            $tokenJson = curl_exec($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($httpCode !== 200) {
+                $tokenJson = false;
+            }
+        } else {
+            $tokenJson = @file_get_contents($tokenInfoUrl);
+        }
+
+        if (!$tokenJson) {
+            http_response_code(401);
+            echo json_encode(["success" => false, "message" => "Invalid or expired Google sign-in token."]);
+            return;
+        }
+
+        $payload = json_decode($tokenJson, true);
+        if (!is_array($payload)) {
+            http_response_code(401);
+            echo json_encode(["success" => false, "message" => "Could not verify Google sign-in response."]);
+            return;
+        }
+
+        $aud = (string)($payload['aud'] ?? '');
+        $iss = (string)($payload['iss'] ?? '');
+        $email = strtolower(trim((string)($payload['email'] ?? '')));
+        $emailVerified = $payload['email_verified'] ?? false;
+        $isEmailVerified = ($emailVerified === true || $emailVerified === 'true' || $emailVerified === '1');
+
+        if (!hash_equals($googleClientId, $aud)) {
+            http_response_code(401);
+            echo json_encode(["success" => false, "message" => "Google token audience mismatch."]);
+            return;
+        }
+
+        if ($iss !== 'https://accounts.google.com' && $iss !== 'accounts.google.com') {
+            http_response_code(401);
+            echo json_encode(["success" => false, "message" => "Invalid Google token issuer."]);
+            return;
+        }
+
+        if (!$email || !filter_var($email, FILTER_VALIDATE_EMAIL) || !$isEmailVerified) {
+            http_response_code(401);
+            echo json_encode(["success" => false, "message" => "Your Google account must have a verified email address."]);
+            return;
+        }
+
+        $googleName = trim((string)($payload['name'] ?? ''));
+        $googlePicture = trim((string)($payload['picture'] ?? ''));
+
+        $db = \App\Database::connect();
+        \App\Services\InviteCodeService::ensureSchema($db);
+        \App\Services\TierPrivilegesService::ensureUserSubscriptionColumns($db);
+        ProfileController::ensureDietaryPreferencesColumn($db);
+
+        $selectUserSql = "
+            SELECT id, username, email, is_admin, is_verified, account_tier, generation_tokens,
+                   display_name, location, bio, profile_image, favorite_cuisine, dietary_focus, allergies, dietary_preferences, website_url, pronouns,
+                   height_ft, height_in, weight_lbs, age, gender, activity_level, bmi, bmr, tdee,
+                   calorie_target, macro_plan, custom_protein_pct, custom_carbs_pct, custom_fat_pct,
+                   protein_target_g, carbs_target_g, fat_target_g
+            FROM users
+            WHERE email = :email
+            LIMIT 1
+        ";
+        $stmt = $db->prepare($selectUserSql);
+        $stmt->execute([':email' => $email]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        $isNewUser = false;
+
+        if ($user) {
+            if ((int)($user['is_verified'] ?? 0) !== 1) {
+                $db->prepare("UPDATE users SET is_verified = 1, verification_token = NULL WHERE id = :id")
+                   ->execute([':id' => $user['id']]);
+                $user['is_verified'] = 1;
+            }
+            if (empty($user['display_name']) && $googleName !== '') {
+                $db->prepare("UPDATE users SET display_name = :dn WHERE id = :id")
+                   ->execute([':dn' => $googleName, ':id' => $user['id']]);
+                $user['display_name'] = $googleName;
+            }
+            if (empty($user['profile_image']) && $googlePicture !== '' && filter_var($googlePicture, FILTER_VALIDATE_URL)) {
+                $db->prepare("UPDATE users SET profile_image = :img WHERE id = :id")
+                   ->execute([':img' => $googlePicture, ':id' => $user['id']]);
+                $user['profile_image'] = $googlePicture;
+            }
+        } else {
+            $isNewUser = true;
+            $requireInviteCode = isset($env['REQUIRE_INVITE_CODE']) && strtolower((string)$env['REQUIRE_INVITE_CODE']) === 'true';
+            $beta_invite_code = $env['BETA_INVITE_CODE'] ?? null;
+
+            $matchedInviteId = null;
+            $inviteBonusTokens = null;
+            $inviteGiftPremiumMonths = 0;
+
+            if ($requireInviteCode && $invite_code === '') {
+                http_response_code(403);
+                echo json_encode(["success" => false, "message" => "An invite code is required to create a new account. Please enter one on the Register page first."]);
+                return;
+            }
+
+            if ($invite_code !== '') {
+                $codeStmt = $db->prepare("SELECT id, is_active, max_uses, uses_count, expires_at, bonus_tokens, gift_premium_months FROM invite_codes WHERE code = :code LIMIT 1");
+                $codeStmt->execute([':code' => $invite_code]);
+                $codeRow = $codeStmt->fetch(PDO::FETCH_ASSOC);
+
+                if ($codeRow) {
+                    if ($codeRow['max_uses'] !== null && (int)$codeRow['uses_count'] >= (int)$codeRow['max_uses']) {
+                        http_response_code(403);
+                        echo json_encode(["success" => false, "message" => "That invite code has no remaining uses."]);
+                        return;
+                    }
+                    if (!empty($codeRow['expires_at']) && strtotime((string)$codeRow['expires_at']) <= time()) {
+                        http_response_code(403);
+                        echo json_encode(["success" => false, "message" => "That invite code has expired."]);
+                        return;
+                    }
+                    if ((int)$codeRow['is_active'] !== 1) {
+                        http_response_code(403);
+                        echo json_encode(["success" => false, "message" => "That invite code has been revoked."]);
+                        return;
+                    }
+                    $matchedInviteId = (int)$codeRow['id'];
+                    if ($codeRow['bonus_tokens'] !== null && $codeRow['bonus_tokens'] !== '') {
+                        $inviteBonusTokens = max(0.0, round((float)$codeRow['bonus_tokens'], 2));
+                    }
+                    if (!empty($codeRow['gift_premium_months'])) {
+                        $inviteGiftPremiumMonths = max(0, min(12, (int)$codeRow['gift_premium_months']));
+                    }
+                } else {
+                    $validEnvCode = ($beta_invite_code && hash_equals($beta_invite_code, $invite_code));
+                    if (!$validEnvCode) {
+                        http_response_code(403);
+                        echo json_encode(["success" => false, "message" => "That invite code is invalid or expired."]);
+                        return;
+                    }
+                }
+            }
+
+            // Build a clean, unique username from Google name or email local part
+            $baseSeed = $googleName !== '' ? $googleName : strstr($email, '@', true);
+            $baseUsername = preg_replace('/[^a-zA-Z0-9_]+/', '', str_replace(' ', '', (string)$baseSeed));
+            $baseUsername = substr($baseUsername ?: 'chef', 0, 20);
+            $username = $baseUsername;
+            $suffix = 1;
+            $uCheck = $db->prepare("SELECT id FROM users WHERE username = :u LIMIT 1");
+            while (true) {
+                $uCheck->execute([':u' => $username]);
+                if (!$uCheck->fetch()) {
+                    break;
+                }
+                $username = substr($baseUsername, 0, 16) . $suffix;
+                $suffix++;
+            }
+
+            $randomPasswordHash = password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
+            $initialTokens = $inviteBonusTokens !== null
+                ? $inviteBonusTokens
+                : \App\Services\InviteCodeService::getDefaultSignupTokens($db);
+            $initialTier = $inviteGiftPremiumMonths > 0 ? 'premium' : 'basic';
+            $initialSubStatus = $inviteGiftPremiumMonths > 0 ? 'gifted' : null;
+            $initialPeriodEnd = $inviteGiftPremiumMonths > 0
+                ? date('Y-m-d H:i:s', strtotime("+{$inviteGiftPremiumMonths} months"))
+                : null;
+            $safePicture = ($googlePicture !== '' && filter_var($googlePicture, FILTER_VALIDATE_URL)) ? $googlePicture : null;
+
+            try {
+                $db->beginTransaction();
+                if ($matchedInviteId !== null) {
+                    $claimStmt = $db->prepare("
+                        UPDATE invite_codes
+                        SET uses_count = uses_count + 1,
+                            is_active = CASE
+                                WHEN max_uses IS NOT NULL AND (uses_count + 1) >= max_uses THEN 0
+                                ELSE is_active
+                            END
+                        WHERE id = :id
+                          AND is_active = 1
+                          AND (expires_at IS NULL OR expires_at > :now)
+                          AND (max_uses IS NULL OR uses_count < max_uses)
+                    ");
+                    $claimStmt->execute([':id' => $matchedInviteId, ':now' => date('Y-m-d H:i:s')]);
+                    if ($claimStmt->rowCount() !== 1) {
+                        $db->rollBack();
+                        http_response_code(403);
+                        echo json_encode(["success" => false, "message" => "That invite code has expired or reached its limit."]);
+                        return;
+                    }
+                }
+
+                $insertStmt = $db->prepare("
+                    INSERT INTO users (username, email, password_hash, display_name, profile_image, account_tier, subscription_status, subscription_current_period_end, generation_tokens, is_verified, verification_token)
+                    VALUES (:username, :email, :hash, :display_name, :profile_image, :tier, :sub_status, :period_end, :tokens, 1, NULL)
+                ");
+                $insertStmt->execute([
+                    ':username' => $username,
+                    ':email' => $email,
+                    ':hash' => $randomPasswordHash,
+                    ':display_name' => $googleName !== '' ? $googleName : null,
+                    ':profile_image' => $safePicture,
+                    ':tier' => $initialTier,
+                    ':sub_status' => $initialSubStatus,
+                    ':period_end' => $initialPeriodEnd,
+                    ':tokens' => $initialTokens,
+                ]);
+                $newUserId = (int)$db->lastInsertId();
+                $db->commit();
+
+                if ($inviteGiftPremiumMonths > 0 && $newUserId > 0) {
+                    try {
+                        AchievementController::syncAndFetch($db, $newUserId);
+                    } catch (\Throwable $ae) {
+                        error_log('Google signup achievement sync warning: ' . $ae->getMessage());
+                    }
+                }
+            } catch (\Throwable $e) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                error_log('Google auth user creation error: ' . $e->getMessage());
+                http_response_code(500);
+                echo json_encode(["success" => false, "message" => "Could not create your account with Google. Please try again."]);
+                return;
+            }
+
+            $stmt->execute([':email' => $email]);
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        }
+
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        $_SESSION['user_id'] = $user['id'];
+        $_SESSION['username'] = $user['username'];
+        $_SESSION['email'] = $user['email'];
+        $_SESSION['is_admin'] = $user['is_admin'];
+        $effectiveTier = \App\Services\TierPrivilegesService::getUserTier($db, (int)$user['id']);
+        $user['account_tier'] = $effectiveTier;
+        $_SESSION['account_tier'] = $effectiveTier;
+        $_SESSION['generation_tokens'] = $user['generation_tokens'];
+        $user['tier_privileges'] = \App\Services\TierPrivilegesService::getPrivileges($db);
+
+        echo json_encode([
+            "success" => true,
+            "isNewUser" => $isNewUser,
+            "message" => $isNewUser
+                ? "Welcome to The Veggie Vault, {$user['username']}!"
+                : "Welcome back to the vault, {$user['username']}!",
+            "user" => $user,
+        ]);
+    }
 }
