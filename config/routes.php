@@ -144,6 +144,11 @@ $router->add('PUT', '/stories', 'StoryController', 'updateStory');
 $router->add('DELETE', '/stories', 'StoryController', 'deleteStory');
 $router->add('POST', '/stories/upload-image', 'StoryController', 'uploadStoryImage');
 $router->add('POST', '/stories/like', 'StoryController', 'toggleStoryLike');
+$router->add('GET', '/stories/comments', 'StoryController', 'getStoryComments');
+$router->add('POST', '/stories/comments', 'StoryController', 'addStoryComment');
+$router->add('PUT', '/stories/comments', 'StoryController', 'updateStoryComment');
+$router->add('DELETE', '/stories/comments', 'StoryController', 'deleteStoryComment');
+$router->add('POST', '/stories/comments/vote', 'StoryController', 'voteOnStoryComment');
 
 // CONTACT FORM (DIRECT EMAIL, NO DATABASE STORAGE)
 $router->add('POST', '/contact', 'ContactController', 'submit');

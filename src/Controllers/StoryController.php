@@ -92,6 +92,10 @@ class StoryController {
             'recipeAuthorName' => $row['recipe_author_name'] ?? 'Emma (AI)',
             'likeCount' => (int)($row['like_count'] ?? 0),
             'isLiked' => !empty($row['is_liked']),
+            'commentCount' => (int)($row['comment_count'] ?? 0),
+            'comment_count' => (int)($row['comment_count'] ?? 0),
+            'viewCount' => (int)($row['view_count'] ?? 0),
+            'view_count' => (int)($row['view_count'] ?? 0),
         ];
 
         if ($includeBody) {
@@ -287,6 +291,17 @@ class StoryController {
                     'message' => 'This story is currently saved as a private draft.',
                 ]);
                 return;
+            }
+
+            $this->ensureViewCountColumn();
+            if (($row['status'] ?? 'published') === 'published') {
+                try {
+                    $this->db->prepare("UPDATE recipe_stories SET view_count = view_count + 1 WHERE id = :id")
+                        ->execute([':id' => (int)$row['id']]);
+                    $row['view_count'] = (int)($row['view_count'] ?? 0) + 1;
+                } catch (\Throwable $ve) {
+                    error_log('Story view_count increment warning: ' . $ve->getMessage());
+                }
             }
 
             $story = $this->formatStoryRow($row, true);
@@ -855,8 +870,11 @@ class StoryController {
         }
 
         try {
+            $this->ensureViewCountColumn();
+            $this->ensureCommentsSchema();
             $sql = "SELECT s.id, s.recipe_id, s.user_id, s.title, s.slug, s.excerpt,
                            s.cover_image, s.read_time_minutes, s.status, s.created_at, s.updated_at,
+                           s.view_count,
                            u.username AS author_name,
                            u.display_name AS author_display_name,
                            u.profile_image AS author_avatar,
@@ -865,6 +883,7 @@ class StoryController {
                            r.user_id AS recipe_author_id,
                            ru.username AS recipe_author_name,
                            (SELECT COUNT(*) FROM story_likes sl WHERE sl.story_id = s.id) AS like_count,
+                           (SELECT COUNT(*) FROM story_comments sc WHERE sc.story_id = s.id) AS comment_count,
                            0 AS is_liked
                     FROM recipe_stories s
                     LEFT JOIN users u ON u.id = s.user_id
@@ -1127,5 +1146,313 @@ class StoryController {
                 imagestring($canvas, 5, $tx, $ty, $handleText, $white);
             }
         }
+    }
+
+    /**
+     * Ensures view_count column exists on recipe_stories.
+     */
+    private function ensureViewCountColumn(): void {
+        try {
+            $colCheck = $this->db->query("SHOW COLUMNS FROM recipe_stories LIKE 'view_count'")->fetch();
+            if (!$colCheck) {
+                $this->db->exec("ALTER TABLE recipe_stories ADD COLUMN view_count INT NOT NULL DEFAULT 0");
+            }
+        } catch (\Throwable $e) {
+            error_log('ensureViewCountColumn warning: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Ensures story_comments and story_comment_votes tables exist.
+     */
+    private function ensureCommentsSchema(): void {
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS story_comments (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                story_id INT NOT NULL,
+                user_id INT NOT NULL,
+                parent_id INT DEFAULT NULL,
+                author_name VARCHAR(100) NOT NULL DEFAULT 'Vault Member',
+                body TEXT NOT NULL,
+                image_url VARCHAR(500) DEFAULT NULL,
+                likes INT NOT NULL DEFAULT 0,
+                dislikes INT NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NULL DEFAULT NULL,
+                INDEX idx_story_comments_story (story_id),
+                INDEX idx_story_comments_parent (parent_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+        $this->db->exec("
+            CREATE TABLE IF NOT EXISTS story_comment_votes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                comment_id INT NOT NULL,
+                user_id INT NOT NULL,
+                vote_type ENUM('like', 'dislike') NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_story_comment_vote (comment_id, user_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+    }
+
+    private function saveBase64CommentImage(string $dataUrl): ?string {
+        if (!preg_match('#^data:image/(jpeg|jpg|png|webp|gif);base64,(.+)$#i', $dataUrl, $m)) {
+            return null;
+        }
+        $ext = strtolower($m[1]) === 'jpeg' ? 'jpg' : strtolower($m[1]);
+        $binary = base64_decode($m[2], true);
+        if ($binary === false || strlen($binary) > 8 * 1024 * 1024) {
+            return null;
+        }
+        $dir = __DIR__ . '/../../public/uploads/comments';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        $fileName = 'story_comment_' . bin2hex(random_bytes(8)) . '.' . $ext;
+        if (@file_put_contents($dir . '/' . $fileName, $binary) === false) {
+            return null;
+        }
+        return '/uploads/comments/' . $fileName;
+    }
+
+    /**
+     * GET /stories/comments?story_id=123
+     */
+    public function getStoryComments(): void {
+        $this->ensureCommentsSchema();
+        $storyId = isset($_GET['story_id']) ? (int)$_GET['story_id'] : 0;
+        if ($storyId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid story_id is required.']);
+            return;
+        }
+
+        $currentUserId = $this->getOptionalUserId();
+        $stmt = $this->db->prepare("
+            SELECT c.id, c.story_id, c.user_id, c.parent_id,
+                   COALESCE(u.username, c.author_name) AS author_name,
+                   u.profile_image AS author_avatar,
+                   c.body, c.image_url, c.likes, c.dislikes, c.created_at, c.updated_at
+            FROM story_comments c
+            LEFT JOIN users u ON u.id = c.user_id
+            WHERE c.story_id = :story_id
+            ORDER BY c.created_at ASC
+        ");
+        $stmt->execute([':story_id' => $storyId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $userVotes = [];
+        if ($currentUserId > 0 && count($rows) > 0) {
+            $ids = array_map(static fn($r) => (int)$r['id'], $rows);
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $vStmt = $this->db->prepare("SELECT comment_id, vote_type FROM story_comment_votes WHERE user_id = ? AND comment_id IN ({$placeholders})");
+            $vStmt->execute(array_merge([$currentUserId], $ids));
+            foreach ($vStmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $v) {
+                $userVotes[(int)$v['comment_id']] = (string)$v['vote_type'];
+            }
+        }
+
+        $comments = array_map(static function (array $r) use ($userVotes): array {
+            $id = (int)$r['id'];
+            return [
+                'id' => $id,
+                'story_id' => (int)$r['story_id'],
+                'user_id' => (int)$r['user_id'],
+                'parent_id' => $r['parent_id'] !== null ? (int)$r['parent_id'] : null,
+                'author_name' => (string)$r['author_name'],
+                'author_avatar' => $r['author_avatar'] ?? null,
+                'body' => (string)$r['body'],
+                'image_url' => $r['image_url'] ?? null,
+                'likes' => (int)$r['likes'],
+                'dislikes' => (int)$r['dislikes'],
+                'user_vote' => $userVotes[$id] ?? null,
+                'created_at' => $r['created_at'],
+                'updated_at' => $r['updated_at'],
+            ];
+        }, $rows);
+
+        echo json_encode(['success' => true, 'comments' => $comments]);
+    }
+
+    /**
+     * POST /stories/comments
+     */
+    public function addStoryComment(): void {
+        $auth = $this->requireAuth();
+        $this->ensureCommentsSchema();
+        $data = json_decode(file_get_contents('php://input'), true) ?: [];
+
+        $storyId = (int)($data['story_id'] ?? 0);
+        $parentId = !empty($data['parent_id']) ? (int)$data['parent_id'] : null;
+        $body = trim((string)($data['body'] ?? ''));
+        $rawImage = (string)($data['image'] ?? '');
+
+        if ($storyId <= 0 || $body === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Story ID and comment text are required.']);
+            return;
+        }
+
+        $check = $this->db->prepare("SELECT id FROM recipe_stories WHERE id = :id LIMIT 1");
+        $check->execute([':id' => $storyId]);
+        if (!$check->fetch()) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Story not found.']);
+            return;
+        }
+
+        (new ProfanityFilterService())->assertClean($body, 'comment');
+
+        $imageUrl = $rawImage !== '' ? $this->saveBase64CommentImage($rawImage) : null;
+
+        $stmt = $this->db->prepare("
+            INSERT INTO story_comments (story_id, user_id, parent_id, author_name, body, image_url)
+            VALUES (:story_id, :user_id, :parent_id, :author_name, :body, :image_url)
+        ");
+        $stmt->execute([
+            ':story_id' => $storyId,
+            ':user_id' => $auth['id'],
+            ':parent_id' => $parentId,
+            ':author_name' => $auth['username'],
+            ':body' => $body,
+            ':image_url' => $imageUrl,
+        ]);
+
+        echo json_encode([
+            'success' => true,
+            'id' => (int)$this->db->lastInsertId(),
+            'message' => 'Comment posted!',
+        ]);
+    }
+
+    /**
+     * PUT /stories/comments
+     */
+    public function updateStoryComment(): void {
+        $auth = $this->requireAuth();
+        $this->ensureCommentsSchema();
+        $data = json_decode(file_get_contents('php://input'), true) ?: [];
+        $commentId = (int)($data['comment_id'] ?? 0);
+        $body = trim((string)($data['body'] ?? ''));
+
+        if ($commentId <= 0 || $body === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Comment ID and text are required.']);
+            return;
+        }
+
+        $stmt = $this->db->prepare("SELECT id, user_id FROM story_comments WHERE id = :id LIMIT 1");
+        $stmt->execute([':id' => $commentId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Comment not found.']);
+            return;
+        }
+
+        if ((int)$row['user_id'] !== $auth['id'] && !$auth['is_admin']) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'You can only edit your own comments.']);
+            return;
+        }
+
+        (new ProfanityFilterService())->assertClean($body, 'comment');
+
+        $upd = $this->db->prepare("UPDATE story_comments SET body = :body, updated_at = NOW() WHERE id = :id");
+        $upd->execute([':body' => $body, ':id' => $commentId]);
+
+        echo json_encode(['success' => true, 'message' => 'Comment updated!']);
+    }
+
+    /**
+     * DELETE /stories/comments?id=123
+     */
+    public function deleteStoryComment(): void {
+        $auth = $this->requireAuth();
+        $this->ensureCommentsSchema();
+        $commentId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+        if ($commentId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid comment id is required.']);
+            return;
+        }
+
+        $stmt = $this->db->prepare("
+            SELECT c.id, c.user_id, s.user_id AS story_owner_id
+            FROM story_comments c
+            LEFT JOIN recipe_stories s ON s.id = c.story_id
+            WHERE c.id = :id
+            LIMIT 1
+        ");
+        $stmt->execute([':id' => $commentId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Comment not found.']);
+            return;
+        }
+
+        $canDelete = ((int)$row['user_id'] === $auth['id']) || ((int)$row['story_owner_id'] === $auth['id']) || $auth['is_admin'];
+        if (!$canDelete) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Not allowed to delete this comment.']);
+            return;
+        }
+
+        $this->db->prepare("DELETE FROM story_comment_votes WHERE comment_id = :id OR comment_id IN (SELECT id FROM story_comments WHERE parent_id = :pid)")
+            ->execute([':id' => $commentId, ':pid' => $commentId]);
+        $this->db->prepare("DELETE FROM story_comments WHERE id = :id OR parent_id = :pid")
+            ->execute([':id' => $commentId, ':pid' => $commentId]);
+
+        echo json_encode(['success' => true, 'message' => 'Comment deleted.']);
+    }
+
+    /**
+     * POST /stories/comments/vote
+     */
+    public function voteOnStoryComment(): void {
+        $auth = $this->requireAuth();
+        $this->ensureCommentsSchema();
+        $data = json_decode(file_get_contents('php://input'), true) ?: [];
+        $commentId = (int)($data['comment_id'] ?? 0);
+        $voteType = strtolower(trim((string)($data['vote_type'] ?? '')));
+
+        if ($commentId <= 0 || !in_array($voteType, ['like', 'dislike'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Valid comment_id and vote_type (like/dislike) required.']);
+            return;
+        }
+
+        $existingStmt = $this->db->prepare("SELECT id, vote_type FROM story_comment_votes WHERE comment_id = :cid AND user_id = :uid LIMIT 1");
+        $existingStmt->execute([':cid' => $commentId, ':uid' => $auth['id']]);
+        $existing = $existingStmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($existing) {
+            if ($existing['vote_type'] === $voteType) {
+                $this->db->prepare("DELETE FROM story_comment_votes WHERE id = :id")->execute([':id' => $existing['id']]);
+            } else {
+                $this->db->prepare("UPDATE story_comment_votes SET vote_type = :vt WHERE id = :id")->execute([':vt' => $voteType, ':id' => $existing['id']]);
+            }
+        } else {
+            $this->db->prepare("INSERT INTO story_comment_votes (comment_id, user_id, vote_type) VALUES (:cid, :uid, :vt)")
+                ->execute([':cid' => $commentId, ':uid' => $auth['id'], ':vt' => $voteType]);
+        }
+
+        $countsStmt = $this->db->prepare("
+            SELECT
+                SUM(CASE WHEN vote_type = 'like' THEN 1 ELSE 0 END) AS likes,
+                SUM(CASE WHEN vote_type = 'dislike' THEN 1 ELSE 0 END) AS dislikes
+            FROM story_comment_votes
+            WHERE comment_id = :cid
+        ");
+        $countsStmt->execute([':cid' => $commentId]);
+        $counts = $countsStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        $likes = (int)($counts['likes'] ?? 0);
+        $dislikes = (int)($counts['dislikes'] ?? 0);
+
+        $this->db->prepare("UPDATE story_comments SET likes = :likes, dislikes = :dislikes WHERE id = :cid")
+            ->execute([':likes' => $likes, ':dislikes' => $dislikes, ':cid' => $commentId]);
+
+        echo json_encode(['success' => true, 'likes' => $likes, 'dislikes' => $dislikes]);
     }
 }
