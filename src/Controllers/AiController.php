@@ -599,8 +599,14 @@ class AiController {
         $raw = file_get_contents('php://input');
         $body = json_decode($raw ?: '', true);
         $rawUrl = trim((string)($body['url'] ?? ''));
+        $pickerFileId = trim((string)($body['fileId'] ?? $body['file_id'] ?? ''));
+        $accessToken = trim((string)($body['accessToken'] ?? $body['access_token'] ?? ''));
+        $pickerFileName = trim((string)($body['fileName'] ?? $body['file_name'] ?? ''));
+        $pickerMimeType = strtolower(trim((string)($body['mimeType'] ?? $body['mime_type'] ?? '')));
 
-        if ($rawUrl === '') {
+        $useOAuthApi = ($accessToken !== '' && $pickerFileId !== '');
+
+        if (!$useOAuthApi && $rawUrl === '') {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Please paste a Google Drive, Google Docs, or Google Sheets link.']);
             return;
@@ -609,7 +615,21 @@ class AiController {
         $kind = 'drive';
         $fileId = null;
 
-        if (preg_match('#docs\.google\.com/document/d/([a-zA-Z0-9_-]{10,120})#i', $rawUrl, $m)) {
+        if ($useOAuthApi) {
+            if (!preg_match('/^[a-zA-Z0-9_-]{10,120}$/', $pickerFileId)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Invalid Google Drive file ID.']);
+                return;
+            }
+            $fileId = $pickerFileId;
+            if ($pickerMimeType === 'application/vnd.google-apps.document') {
+                $kind = 'gdoc';
+            } elseif ($pickerMimeType === 'application/vnd.google-apps.spreadsheet') {
+                $kind = 'gsheet';
+            } else {
+                $kind = 'drive';
+            }
+        } elseif (preg_match('#docs\.google\.com/document/d/([a-zA-Z0-9_-]{10,120})#i', $rawUrl, $m)) {
             $kind = 'gdoc';
             $fileId = $m[1];
         } elseif (preg_match('#docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]{10,120})#i', $rawUrl, $m)) {
@@ -635,7 +655,17 @@ class AiController {
             return;
         }
 
-        if ($kind === 'gdoc') {
+        $httpHeaders = [];
+        if ($useOAuthApi) {
+            if ($kind === 'gdoc') {
+                $downloadUrl = "https://www.googleapis.com/drive/v3/files/{$fileId}/export?mimeType=text/plain";
+            } elseif ($kind === 'gsheet') {
+                $downloadUrl = "https://www.googleapis.com/drive/v3/files/{$fileId}/export?mimeType=text/csv";
+            } else {
+                $downloadUrl = "https://www.googleapis.com/drive/v3/files/{$fileId}?alt=media";
+            }
+            $httpHeaders[] = 'Authorization: Bearer ' . $accessToken;
+        } elseif ($kind === 'gdoc') {
             $downloadUrl = "https://docs.google.com/document/d/{$fileId}/export?format=txt";
         } elseif ($kind === 'gsheet') {
             $downloadUrl = "https://docs.google.com/spreadsheets/d/{$fileId}/export?format=csv";
@@ -645,7 +675,7 @@ class AiController {
 
         $responseHeaders = [];
         $ch = curl_init($downloadUrl);
-        curl_setopt_array($ch, [
+        $curlOpts = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS => 5,
@@ -662,7 +692,11 @@ class AiController {
                 }
                 return $len;
             },
-        ]);
+        ];
+        if (!empty($httpHeaders)) {
+            $curlOpts[CURLOPT_HTTPHEADER] = $httpHeaders;
+        }
+        curl_setopt_array($ch, $curlOpts);
 
         $caBundle = $this->resolveCaBundlePath();
         if ($caBundle !== null) {
@@ -739,6 +773,9 @@ class AiController {
         }
 
         $shortId = substr($fileId, 0, 8);
+        if ($parsedFileName === '' && $pickerFileName !== '') {
+            $parsedFileName = basename($pickerFileName);
+        }
         if ($parsedFileName === '') {
             if ($kind === 'gdoc') {
                 $parsedFileName = "google-doc-{$shortId}.txt";

@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Database;
 use App\Services\ImageModerationService;
+use App\Services\ImageOptimizationService;
 use App\Services\ProfanityFilterService;
 use App\Services\RecipeVariantService;
 use App\Services\StoryService;
@@ -481,14 +482,19 @@ class ProfileController {
                 mkdir($uploadDir, 0755, true);
             }
 
-            $filename = 'avatar_' . $userId . '_' . time() . '.' . $ext;
-            if (file_put_contents($uploadDir . $filename, $decodedData) === false) {
-                http_response_code(500);
-                echo json_encode(["success" => false, "message" => "Failed to save profile image to server."]);
-                return;
+            $baseName = 'avatar_' . $userId . '_' . time();
+            $optimized = ImageOptimizationService::optimizeAvatarBytes($decodedData, $uploadDir, $baseName, 256, 82);
+            if ($optimized) {
+                $newProfileImage = $optimized['url'];
+            } else {
+                $filename = $baseName . '.' . $ext;
+                if (file_put_contents($uploadDir . $filename, $decodedData) === false) {
+                    http_response_code(500);
+                    echo json_encode(["success" => false, "message" => "Failed to save profile image to server."]);
+                    return;
+                }
+                $newProfileImage = '/images/avatars/' . $filename;
             }
-
-            $newProfileImage = '/images/avatars/' . $filename;
         } elseif ($removeAvatar) {
             $newProfileImage = null;
         }

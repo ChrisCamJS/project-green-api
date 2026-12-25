@@ -6,6 +6,7 @@ use PDO;
 use Exception;
 use App\Database;
 use App\Services\ImageModerationService;
+use App\Services\ImageOptimizationService;
 use App\Services\ProfanityFilterService;
 use App\Services\RecipeVariantService;
 use App\Services\StoryService;
@@ -768,6 +769,7 @@ public function getAllRecipes() {
 
             file_put_contents($uploadDir . $filename, $decodedData);
             $finalImageUrl = '/images/' . $filename;
+            ImageOptimizationService::ensureThumbnailSafe($finalImageUrl);
             $imageSource = 'ai';
             $hasRealImage = true;
         } elseif ($rawImageUrl !== '' && !str_contains($rawImageUrl, 'default-veggie-vault-placeholder')) {
@@ -1291,7 +1293,9 @@ public function getAllRecipes() {
         foreach ($stagedFiles as $file) {
             $filename = time() . '_' . bin2hex(random_bytes(4)) . '.' . $file['ext'];
             if (@move_uploaded_file($file['tmp'], $uploadDir . $filename)) {
-                $uploadedUrls[] = '/images/' . $filename;
+                $url = '/images/' . $filename;
+                ImageOptimizationService::ensureThumbnailSafe($url);
+                $uploadedUrls[] = $url;
             }
         }
 
@@ -1613,6 +1617,7 @@ public function getAllRecipes() {
         }
 
         $finalImageUrl = '/images/' . $filename;
+        ImageOptimizationService::ensureThumbnailSafe($finalImageUrl);
 
         $hasNutrition = $this->hasMasterpieceNutrition($recipeId, $recipe);
         $newIsPublic = ($forcePublish === false) ? 0 : ($hasNutrition ? 1 : 0);
@@ -2845,6 +2850,7 @@ public function getUserFavorites() {
             $filename = time() . '_' . bin2hex(random_bytes(4)) . $filePrefix . $recipeId . '.' . $photo['ext'];
             if (file_put_contents($uploadDir . $filename, $photo['bytes']) !== false) {
                 $url = '/images/' . $filename;
+                ImageOptimizationService::ensureThumbnailSafe($url);
                 $ins = $this->db->prepare("INSERT INTO recipe_images (recipe_id, user_id, image_url, source) VALUES (?, ?, ?, ?)");
                 $ins->execute([$recipeId, $userId, $url, $imageSource]);
                 $savedUrls[] = $url;
@@ -3298,6 +3304,7 @@ public function getUserFavorites() {
             return;
         }
         $finalImageUrl = '/images/' . $filename;
+        ImageOptimizationService::ensureThumbnailSafe($finalImageUrl);
 
         $rootRecipeId = !empty($parentRecipe['root_recipe_id'])
             ? (int)$parentRecipe['root_recipe_id']

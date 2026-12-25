@@ -647,8 +647,11 @@ class MealPlanController {
         $db = Database::connect();
         $this->ensureFiberBackfilled($db);
 
+        $isLite = !empty($_GET['lite']) || !empty($_GET['summary']);
+        $notesSelect = $isLite ? '' : 'r.notes AS recipe_notes,';
+
         $sql = "
-            SELECT r.id, r.user_id, r.title, r.description, r.notes AS recipe_notes, r.image_url, r.image_source,
+            SELECT r.id, r.user_id, r.title, r.description, {$notesSelect} r.image_url, r.image_source,
                    r.is_public, r.prep_time_mins, r.cook_time_mins, r.yields, r.created_at,
                    r.is_oil_free, r.is_gluten_free, r.is_sugar_free,
                    u.username AS author_name,
@@ -667,18 +670,21 @@ class MealPlanController {
         $stmt->execute([$userId, $userId, $userId]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-        $recipeIds = array_map(fn($r) => (int)$r['id'], $rows);
-        $microsByRecipe = $this->fetchMicrosByRecipeIds($db, $recipeIds);
-        $ingredientsByRecipe = $this->fetchIngredientsByRecipeIds($db, $recipeIds);
+        $microsByRecipe = [];
+        $ingredientsByRecipe = [];
+        if (!$isLite) {
+            $recipeIds = array_map(fn($r) => (int)$r['id'], $rows);
+            $microsByRecipe = $this->fetchMicrosByRecipeIds($db, $recipeIds);
+            $ingredientsByRecipe = $this->fetchIngredientsByRecipeIds($db, $recipeIds);
+        }
 
-        $recipes = array_map(function ($r) use ($microsByRecipe, $ingredientsByRecipe) {
+        $recipes = array_map(function ($r) use ($microsByRecipe, $ingredientsByRecipe, $isLite) {
             $rid = (int)$r['id'];
-            return [
+            $item = [
                 'id' => $rid,
                 'userId' => !empty($r['user_id']) ? (int)$r['user_id'] : null,
                 'title' => $r['title'],
                 'description' => $r['description'] ?? '',
-                'notes' => $r['recipe_notes'] ?? '',
                 'imageUrl' => $r['image_url'],
                 'imageSource' => $r['image_source'],
                 'isPublic' => (bool)$r['is_public'],
@@ -697,9 +703,13 @@ class MealPlanController {
                 'carbs_g' => $r['carbs_g'] !== null ? (int)$r['carbs_g'] : null,
                 'fat_g' => $r['fat_g'] !== null ? (int)$r['fat_g'] : null,
                 'fiber_g' => $r['fiber_g'] !== null ? round((float)$r['fiber_g'], 1) : null,
-                'ingredients' => $ingredientsByRecipe[$rid] ?? [],
-                'micros' => $microsByRecipe[$rid] ?? [],
             ];
+            if (!$isLite) {
+                $item['notes'] = $r['recipe_notes'] ?? '';
+                $item['ingredients'] = $ingredientsByRecipe[$rid] ?? [];
+                $item['micros'] = $microsByRecipe[$rid] ?? [];
+            }
+            return $item;
         }, $rows);
 
         echo json_encode([

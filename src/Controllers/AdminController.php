@@ -1501,5 +1501,90 @@ class AdminController {
         }
     }
 
+    /**
+     * POST /admin/recipes/optimize-image
+     * Generates a lightweight *_thumb.webp card thumbnail for a single recipe image.
+     */
+    public function optimizeRecipeImage(): void {
+        $this->requireAdminSessionUserId();
+        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $recipeId = (int)($data['recipe_id'] ?? $data['recipeId'] ?? 0);
+        $force = !empty($data['force']);
+
+        if ($recipeId <= 0) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "message" => "Valid recipe_id is required."]);
+            return;
+        }
+
+        $db = Database::connect();
+        $stmt = $db->prepare("SELECT id, title, image_url FROM recipes WHERE id = ? LIMIT 1");
+        $stmt->execute([$recipeId]);
+        $recipe = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$recipe) {
+            http_response_code(404);
+            echo json_encode(["success" => false, "message" => "Recipe not found."]);
+            return;
+        }
+
+        $result = \App\Services\ImageOptimizationService::ensureThumbnail(
+            $recipe['image_url'] ?? '',
+            $force
+        );
+
+        echo json_encode([
+            "success" => true,
+            "recipe_id" => $recipeId,
+            "title" => $recipe['title'] ?? '',
+            "status" => $result['status'],
+            "thumb_url" => $result['thumb_url'],
+            "orig_bytes" => $result['orig_bytes'],
+            "thumb_bytes" => $result['thumb_bytes'],
+            "saved_bytes" => $result['saved_bytes'],
+            "message" => $result['message'],
+        ]);
+    }
+
+    /**
+     * POST /admin/avatars/optimize
+     * Compresses existing user avatars in /public/images/avatars/ to 256x256 WebP
+     * and updates users.profile_image to point at the optimized file.
+     */
+    public function optimizeUserAvatars(): void {
+        $this->requireAdminSessionUserId();
+        $db = Database::connect();
+
+        $stmt = $db->query("SELECT id, username, profile_image FROM users WHERE profile_image IS NOT NULL AND profile_image != ''");
+        $users = $stmt ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
+
+        $optimized = 0;
+        $skipped = 0;
+        $failed = 0;
+        $savedBytes = 0;
+        $updateStmt = $db->prepare("UPDATE users SET profile_image = ? WHERE id = ?");
+
+        foreach ($users as $u) {
+            $res = \App\Services\ImageOptimizationService::optimizeAvatarFile($u['profile_image'], 256, 82);
+            if ($res['status'] === 'optimized' && !empty($res['new_url'])) {
+                $updateStmt->execute([$res['new_url'], (int)$u['id']]);
+                $optimized++;
+                $savedBytes += (int)$res['saved_bytes'];
+            } elseif ($res['status'] === 'skipped' || $res['status'] === 'missing') {
+                $skipped++;
+            } else {
+                $failed++;
+            }
+        }
+
+        echo json_encode([
+            "success" => true,
+            "optimized" => $optimized,
+            "skipped" => $skipped,
+            "failed" => $failed,
+            "saved_bytes" => $savedBytes,
+        ]);
+    }
+
 }
 

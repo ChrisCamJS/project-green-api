@@ -25,6 +25,8 @@ $router->add('POST', '/admin/invites', 'AdminController', 'generateInviteCode');
 $router->add('PUT', '/admin/invites/toggle', 'AdminController', 'toggleInviteCode');
 $router->add('GET', '/admin/recipes', 'AdminController', 'getAdminRecipes');
 $router->add('PUT', '/admin/recipes', 'AdminController', 'updateAdminRecipes');
+$router->add('POST', '/admin/recipes/optimize-image', 'AdminController', 'optimizeRecipeImage');
+$router->add('POST', '/admin/avatars/optimize', 'AdminController', 'optimizeUserAvatars');
 $router->add('GET', '/admin/emma-context', 'AdminController', 'getAdminEmmaContext');
 $router->add('PUT', '/admin/emma-context', 'AdminController', 'saveAdminEmmaContext');
 $router->add('DELETE', '/admin/emma-context', 'AdminController', 'deleteAdminEmmaContext');
