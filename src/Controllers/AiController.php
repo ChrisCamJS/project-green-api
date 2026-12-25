@@ -893,7 +893,7 @@ class AiController {
                 return;
             }
 
-            $stmt = $db->prepare('SELECT id, user_id, is_draft FROM recipes WHERE id = ? LIMIT 1');
+            $stmt = $db->prepare('SELECT id, user_id, is_public FROM recipes WHERE id = ? LIMIT 1');
             $stmt->execute([$recipeId]);
             $recipe = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!$recipe) {
@@ -902,7 +902,7 @@ class AiController {
                 return;
             }
 
-            $isDraft = !empty($recipe['is_draft']);
+            $isDraft = empty($recipe['is_public']);
             $isOwner = $sessionUserId > 0 && (int)$recipe['user_id'] === $sessionUserId;
             if ($isDraft && !$isOwner && !$isAdmin) {
                 http_response_code(403);
