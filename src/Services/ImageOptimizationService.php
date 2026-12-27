@@ -8,8 +8,8 @@ namespace App\Services;
  * while single-recipe heroes, zoom lightboxes, and OG shares keep full resolution.
  */
 class ImageOptimizationService {
-    public const DEFAULT_MAX_WIDTH = 640;
-    public const DEFAULT_QUALITY = 78;
+    public const DEFAULT_MAX_WIDTH = 560;
+    public const DEFAULT_QUALITY = 72;
 
     /**
      * Derives the relative thumbnail URL (e.g. /images/foo_thumb.webp) from a stored image URL.
