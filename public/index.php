@@ -133,4 +133,23 @@ if (session_status() === PHP_SESSION_NONE) {
 
 \App\Services\SecurityGuardService::inspectIncomingRequest($uri, $_SERVER['REQUEST_METHOD']);
 
+// Enable PHP gzip output compression for JSON responses when zlib is available
+// and compression isn't already enabled at the server/ini layer.
+$isBinaryEndpoint = in_array(rtrim($uri, '/'), [
+    '/stories/og-image',
+    '/recipes/variant-og-image',
+    '/users/profile-og-image',
+], true);
+if (
+    !$isBinaryEndpoint
+    && extension_loaded('zlib')
+    && !ini_get('zlib.output_compression')
+    && function_exists('ob_gzhandler')
+    && !headers_sent()
+    && !in_array('ob_gzhandler', ob_list_handlers(), true)
+    && strpos(strtolower((string)($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '')), 'gzip') !== false
+) {
+    ob_start('ob_gzhandler');
+}
+
 $router->dispatch($uri, $_SERVER['REQUEST_METHOD']);

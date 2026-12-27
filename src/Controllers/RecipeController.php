@@ -96,7 +96,6 @@ public function getAllRecipes() {
             }
             $currentUserId = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 0;
             $db = Database::connect();
-            $this->ensureGlutenFreeBackfilled($db);
             RecipeVariantService::ensureSchema($db);
             StoryService::ensureSchema($db);
             
@@ -141,12 +140,59 @@ public function getAllRecipes() {
             ]);
             $recipes = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
-            $formatted = array_map(function($r) {
+            $isSummary = (($_GET['summary'] ?? '') === '1' || ($_GET['lite'] ?? '') === '1');
+
+            $formatted = array_map(function($r) use ($isSummary) {
                 $ingredients = !empty($r['ingredient_names'])
                     ? array_values(array_filter(array_map('trim', explode('||', $r['ingredient_names']))))
                     : [];
                 $parentRecipeId = !empty($r['parent_recipe_id']) ? (int)$r['parent_recipe_id'] : null;
                 $rootRecipeId = !empty($r['root_recipe_id']) ? (int)$r['root_recipe_id'] : null;
+
+                if ($isSummary) {
+                    $rawDesc = (string)($r['description'] ?? '');
+                    $shortDesc = function_exists('mb_substr')
+                        ? (mb_strlen($rawDesc) > 210 ? mb_substr($rawDesc, 0, 210) : $rawDesc)
+                        : (strlen($rawDesc) > 210 ? substr($rawDesc, 0, 210) : $rawDesc);
+                    $ingredientSearch = '';
+                    if (!empty($ingredients)) {
+                        $uniqueNames = array_values(array_unique(array_map('strtolower', $ingredients)));
+                        $ingredientSearch = implode(' ', $uniqueNames);
+                    }
+                    return [
+                        'id' => $r['id'],
+                        'authorId' => $r['user_id'] ? (int)$r['user_id'] : null,
+                        'parentRecipeId' => $parentRecipeId,
+                        'rootRecipeId' => $rootRecipeId,
+                        'isMasterpiece' => (bool)($r['is_masterpiece'] ?? 0),
+                        'isVariant' => $parentRecipeId !== null,
+                        'variantSummary' => $r['variant_summary'] ?? null,
+                        'parentRecipeTitle' => $r['parent_recipe_title'] ?? null,
+                        'parentAuthorId' => !empty($r['parent_author_id']) ? (int)$r['parent_author_id'] : null,
+                        'parentAuthorName' => $parentRecipeId !== null ? ($r['parent_author_name'] ?? 'Emma (AI)') : null,
+                        'title' => $r['title'],
+                        'authorName' => $r['author_name'] ?? 'Emma (AI)',
+                        'isFollowedAuthor' => (bool)$r['is_followed_author'],
+                        'description' => $shortDesc,
+                        'ingredientSearch' => $ingredientSearch,
+                        'prepTime' => $r['prep_time_mins'],
+                        'cookTime' => $r['cook_time_mins'],
+                        'imageUrl' => $r['image_url'],
+                        'isWfpb' => (bool)$r['is_wfpb'],
+                        'isOilFree' => (bool)$r['is_oil_free'],
+                        'isGlutenFree' => (bool)($r['is_gluten_free'] ?? 0),
+                        'isSugarFree' => (bool)($r['is_sugar_free'] ?? 1),
+                        'isDraft' => !(bool)$r['is_public'],
+                        'isPublic' => (bool)$r['is_public'],
+                        'createdAt' => $r['created_at'],
+                        'averageRating' => (float)($r['average_rating'] ?? 0),
+                        'ratingCount' => (int)($r['rating_count'] ?? 0),
+                        'variantCount' => (int)($r['variant_count'] ?? 0),
+                        'storyCount' => (int)($r['story_count'] ?? 0),
+                        'isFavorited' => (bool)$r['is_favorite'],
+                    ];
+                }
+
                 return [
                     'id' => $r['id'],
                     'user_id' => $r['user_id'] ? (int)$r['user_id'] : null,
@@ -1385,10 +1431,11 @@ public function getAllRecipes() {
         $isOilFree = array_key_exists('isOilFree', $data)
             ? (int)(bool)$data['isOilFree']
             : (int)($existing['is_oil_free'] ?? 1);
-        $isGlutenFree = array_key_exists('isGlutenFree', $data)
+        $hasExplicitGlutenFree = array_key_exists('isGlutenFree', $data);
+        $isGlutenFree = $hasExplicitGlutenFree
             ? (int)(bool)$data['isGlutenFree']
             : (int)($existing['is_gluten_free'] ?? 0);
-        if ($isGlutenFree === 0 && !empty($data['ingredients'])) {
+        if (!$hasExplicitGlutenFree && $isGlutenFree === 0 && !empty($data['ingredients'])) {
             $isGlutenFree = self::detectNaturallyGlutenFree(
                 (string)($data['title'] ?? $existing['title'] ?? ''),
                 (string)($data['description'] ?? $existing['description'] ?? ''),
