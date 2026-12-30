@@ -318,15 +318,72 @@ if (!empty($recipe['title'])) {
         }
     }
 
+    $inferCuisine = static function (string $t, string $d): string {
+        $hay = strtolower($t . ' ' . $d);
+        $map = [
+            'Italian' => '/\b(italian|tuscan|marinara|risotto|pasta|lasagna|panettone|bruschetta|pesto|minestrone|focaccia|alfredo|gnocchi|bolognese|parmigiana|tiramisu|ciabatta)\b/',
+            'Mexican' => '/\b(mexican|taco|burrito|enchilada|quesadilla|salsa|guacamole|fajita|chilaquiles|tamale|pozole|tostada|chipotle|tex-mex|chimichanga|elote)\b/',
+            'Thai' => '/\b(thai|pad thai|tom yum|tom kha|green curry|red curry|massaman|panang|lemongrass|galangal)\b/',
+            'Indian' => '/\b(indian|masala|tikka|korma|dal|daal|chana|palak|saag|biryani|samosa|naan|curry|vindaloo|tandoori|pakora)\b/',
+            'Chinese' => '/\b(chinese|kung pao|general tso|lo mein|chow mein|szechuan|sichuan|dim sum|fried rice|wonton|mapo|hoisin|sweet and sour)\b/',
+            'Japanese' => '/\b(japanese|teriyaki|ramen|udon|soba|miso|sushi|katsu|tempura|edamame|matcha|gyoza|donburi|onigiri)\b/',
+            'Korean' => '/\b(korean|kimchi|bibimbap|bulgogi|gochujang|japchae|tteokbokki|kimbap)\b/',
+            'Indonesian' => '/\b(indonesian|balado|rendang|satay|nasi goreng|gado-gado|tempeh)\b/',
+            'Vietnamese' => '/\b(vietnamese|pho|banh mi|vermicelli|spring roll|nuoc cham)\b/',
+            'Greek' => '/\b(greek|tzatziki|souvlaki|gyro|moussaka|spanakopita|baklava|kalamata|feta)\b/',
+            'Mediterranean' => '/\b(mediterranean|hummus|falafel|tahini|tabbouleh|shawarma|pita|baba ganoush|za\'?atar|harissa|shakshuka|couscous)\b/',
+            'French' => '/\b(french|ratatouille|provence|bourguignon|crepe|bechamel|vinaigrette|brioche|croissant|gratin|soup au pistou)\b/',
+            'German' => '/\b(german|kaiserschmarrn|pretzel|spaetzle|sauerkraut|strudel|schnitzel)\b/',
+            'Spanish' => '/\b(spanish|paella|gazpacho|tapas|patatas bravas|chorizo|sofrito|romesco)\b/',
+            'Caribbean' => '/\b(caribbean|jamaican|jerk|plantain|calypso|creole|cajun|gumbo|jambalaya)\b/',
+            'Ethiopian' => '/\b(ethiopian|berbere|injera|misir wot|shiro)\b/',
+            'Moroccan' => '/\b(moroccan|tagine|ras el hanout|chermoula|couscous)\b/',
+            'American' => '/\b(bbq|barbecue|mac and cheese|mac & cheese|chili|burger|slaw|coleslaw|cornbread|buffalo|ranch|biscuit|pancake|waffle|brownie|cookie|granola|sandwich|chowder|meatloaf|meatball)\b/',
+        ];
+        foreach ($map as $label => $regex) {
+            if (preg_match($regex, $hay)) {
+                return $label;
+            }
+        }
+        return '';
+    };
+
+    $cuisine = $inferCuisine((string)$title, (string)$description);
+    if ($cuisine !== '') {
+        $schema['recipeCuisine'] = $cuisine;
+    }
+
+    $keywordParts = ['vegan', 'plant-based', 'whole food plant-based'];
+    if (!empty($recipe['is_oil_free'])) {
+        $keywordParts[] = 'oil-free';
+    }
+    if (!empty($recipe['is_gluten_free'])) {
+        $keywordParts[] = 'gluten-free';
+    }
+    if (!empty($recipe['is_sugar_free'])) {
+        $keywordParts[] = 'refined sugar-free';
+    }
+    if ($cuisine !== '') {
+        $keywordParts[] = strtolower($cuisine);
+    }
+    $schema['keywords'] = implode(', ', array_unique($keywordParts));
+
     if (!empty($recipe['instructions']) && is_array($recipe['instructions'])) {
         $stepList = [];
         foreach ($recipe['instructions'] as $idx => $step) {
             $text = is_array($step) ? trim((string)($step['instruction_text'] ?? $step['text'] ?? '')) : trim((string)$step);
             if ($text !== '') {
+                $position = is_array($step) && !empty($step['step_number']) ? (int)$step['step_number'] : ($idx + 1);
+                $stepName = 'Step ' . $position;
+                if (preg_match('/^\*{0,2}([A-Za-z][A-Za-z0-9\s&\'\/-]{1,42}?)\*{0,2}\s*:/', $text, $m)) {
+                    $stepName = trim($m[1]);
+                }
                 $stepList[] = [
                     '@type' => 'HowToStep',
-                    'position' => is_array($step) && !empty($step['step_number']) ? (int)$step['step_number'] : ($idx + 1),
+                    'name' => $stepName,
+                    'position' => $position,
                     'text' => $text,
+                    'url' => $url . '#step-' . $position,
                 ];
             }
         }
