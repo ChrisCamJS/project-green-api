@@ -128,10 +128,14 @@ $storyExcerpt = !empty($story['excerpt'])
 $rawCover = trim((string)($story['cover_image'] ?? $story['coverImage'] ?? ''));
 $rawRecipeImg = trim((string)($story['recipe_image_url'] ?? $story['recipeImageUrl'] ?? ($story['recipe']['imageUrl'] ?? '')));
 $selectedImage = $rawCover !== '' ? $rawCover : $rawRecipeImg;
-$ogVersion = !empty($story['updated_at']) && strtotime((string)$story['updated_at']) !== false
-    ? (int)strtotime((string)$story['updated_at'])
-    : 2;
-$ogImage = $apiBaseUrl . '/stories/og-image?slug=' . rawurlencode($slug) . '&v=' . $ogVersion;
+
+// Prefer a static cached 1200x630 baseline JPEG (no query string) so X/Twitter & Facebook
+// crawlers reliably fetch and render the preview card image.
+$cachedStoryOgUrl = null;
+if ($story && class_exists('\App\Services\OgImageService')) {
+    $cachedStoryOgUrl = \App\Services\OgImageService::ensureCachedStoryOgUrl($story, $apiBaseUrl);
+}
+$ogImage = $cachedStoryOgUrl ?: $resolveAbsoluteImage($selectedImage);
 
 $authorDisplay = trim((string)($story['author_display_name'] ?? $story['authorDisplayName'] ?? ''));
 $authorUsername = trim((string)($story['author_name'] ?? $story['authorName'] ?? 'Vault Chef'));

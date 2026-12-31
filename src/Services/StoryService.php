@@ -450,18 +450,24 @@ class StoryService {
      */
     public function generateUniqueSlug(string $title, string $recipeTitle = '', ?int $excludeId = null): string {
         $combined = trim($title);
-        if ($recipeTitle !== '' && mb_strlen($combined, 'UTF-8') < 45) {
-            $combined .= ' ' . $recipeTitle;
+        if ($combined === '' && $recipeTitle !== '') {
+            $combined = trim($recipeTitle);
         }
 
         $slugBase = strtolower($combined);
         $slugBase = preg_replace('/[^a-z0-9]+/i', '-', $slugBase);
         $slugBase = trim((string)$slugBase, '-');
         if ($slugBase === '') {
-            $slugBase = 'veggie-vault-story';
+            $slugBase = 'vault-story';
         }
-        if (strlen($slugBase) > 190) {
-            $slugBase = rtrim(substr($slugBase, 0, 190), '-');
+        // Keep share URLs compact for X/Twitter and social cards (trim cleanly on word boundary)
+        if (strlen($slugBase) > 42) {
+            $trimmed = substr($slugBase, 0, 42);
+            $lastDash = strrpos($trimmed, '-');
+            if ($lastDash !== false && $lastDash >= 20) {
+                $trimmed = substr($trimmed, 0, $lastDash);
+            }
+            $slugBase = rtrim($trimmed, '-');
         }
 
         for ($attempt = 0; $attempt < 8; $attempt++) {
